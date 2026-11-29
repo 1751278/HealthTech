@@ -55,7 +55,7 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, angular_step=10
     for angle_deg in range (-80, 80+1, angular_step):
         ray_lengths.append(find_distance_edge(start_point, max_ray_length, angle_deg, polygon))
 
-    print(ray_lengths)
+    #print(ray_lengths)
     maxima_values = [ray_lengths[i] for i in range(1, len(ray_lengths) - 1) 
                     if ray_lengths[i - 1][0] < ray_lengths[i][0] > ray_lengths[i + 1][0]]#finds the local maxima
     if ray_lengths[0][0]>ray_lengths[1][0]:# find if end points are maxima too
@@ -74,7 +74,7 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, angular_step=10
             find_distance_edge(right_start, max_ray_length, angle_deg, polygon)[0] > distance*0.6):
             enough_clearance.append((distance, angle_deg))
 
-    print(f"enough_clearance:{enough_clearance}")
+    #print(f"enough_clearance:{enough_clearance}")
     maxima_values_2 = None
     if len(enough_clearance)>=3:
         maxima_values_2 = [enough_clearance[i] for i in range(1, len(enough_clearance) - 1)#filter out straight pathways

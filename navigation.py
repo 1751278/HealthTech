@@ -742,7 +742,7 @@ def navigate():
         labels_door = labels_door
         obj_box_context_door = obj_box_context_door
 
-        dummy_answer = {'action': 'straight', 'search': ['door', 'hallway'], 'reasoning': ''}
+        dummy_answer = {'action': 'straight', 'search': [], 'reasoning': ''}
         if act.get_action_state() != "in_progress" and start_llm:
             #LLM Handler
             #Should only be able to handle objects

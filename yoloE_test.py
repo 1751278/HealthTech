@@ -5,7 +5,7 @@ from yoloE import YOLOE
 model = YOLOE(model_path="YoloModels/yoloe-26s-seg.pt")
 
 # Open the webcam ONCE, outside the loop
-cap = cv2.VideoCapture(0)
+cap = cv2.VideoCapture(1)
 
 try:
     if not cap.isOpened():

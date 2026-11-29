@@ -70,6 +70,7 @@ class Action:
             self.bounding_box_tracker = (self.bounding_box[0], self.bounding_box[1], self.bounding_box[2]-self.bounding_box[0], self.bounding_box[3]-self.bounding_box[1])  # Convert to (x, y, w, h)
             self.tracker.init(frame, self.bounding_box_tracker)
         if self.action_type == "straight":
+            self.speak_non_blocking("SoundAssets/now_exploring.mp3")
             self.search_objects = llm_dict['search']
             self.yoloE = yoloE
             self.search_objects.insert(0, 'open floor')# adding open floor to search space to help with navigation
@@ -103,11 +104,11 @@ class Action:
         self.modified_frame = frame.copy()
         h, w = frame.shape[:2]
         results = self.yoloE.predict(frame, retina_masks=True, verbose=False)
-        result_dict = self.get_yolo_results(results)
+        result_dict = self.get_yolo_results(results, (h,w))
         self.floor_seg = None
         self.detections = []
         for detection in result_dict:
-            if detection['class_name'] == "open floor" and detection['confidence'] > confidence_thresh-0.4:
+            if detection['class_name'] == "open floor" and detection['confidence'] > confidence_thresh-0.2:
                 self.floor_seg = detection['mask']
                 self.modified_frame = self.apply_mask(self.modified_frame, detection)
 
@@ -140,8 +141,9 @@ class Action:
         #If no floor then turn to look around
         if self.floor_seg is None:
             self.search_turning[0] = True
-            if self.search_turning[1] == 0:
-                self.speak_non_blocking("SoundAssets/turn.mp3")
+            if self.search_turning[1] == 10:
+                pass
+                #self.speak_non_blocking("SoundAssets/turn.mp3")
             self.search_turning[1] += 1
             return 90 #turn 90 degrees
         else: #find best direction to go in 
@@ -149,14 +151,15 @@ class Action:
             self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, self.traj_angle-(self.heading_degrees-90))
             if self.seg_angle is not None:
                 if self.search_turning[0]==True:
-                    self.speak_non_blocking("SoundAssets/now_exploring.mp3")
-                    time.sleep(1)
-                self.search_turing = (False, 0)
+                    pass
+                    #self.speak_non_blocking("SoundAssets/now_exploring.mp3")
+                self.search_turing = [False, 0]
                 return self.seg_angle
             else:
                 self.search_turning[0] = True
-                if self.search_turning[1] == 0:
-                    self.speak_non_blocking("SoundAssets/turn.mp3")
+                if self.search_turning[1] == 10:
+                    pass
+                    #self.speak_non_blocking("SoundAssets/turn.mp3")
                 self.search_turning[1] += 1
                 return 90 #turn 90 degrees
 
@@ -187,7 +190,8 @@ class Action:
                 return self.modified_frame, best_angle
 
     # parse through yolo e results
-    def get_yolo_results(self, results):
+    def get_yolo_results(self, results, dim):
+        h,w = dim
         if not results:
             return []
 
@@ -215,7 +219,26 @@ class Action:
             }
 
             if masks is not None:
-                detection["mask"] = masks.xy[index]#sending as polygon contour
+                pts = masks.xy[index].astype(np.int32).reshape((-1, 1, 2))
+                clean_mask = np.zeros((h, w), dtype=np.uint8)
+                cv2.fillPoly(clean_mask, [pts], color=255)
+                # Remove thin lines, stray specks, and small holes
+                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+                clean_mask = cv2.morphologyEx(clean_mask, cv2.MORPH_OPEN, kernel)  # Removes thin lines/noise
+                clean_mask = cv2.morphologyEx(clean_mask, cv2.MORPH_CLOSE, kernel)  # Fills tiny internal gaps
+
+                contours, _ = cv2.findContours(
+                clean_mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                if contours:
+                    biggest_contour = max(contours, key=cv2.contourArea)
+                    epsilon_factor = 0.002
+                    epsilon = epsilon_factor * cv2.arcLength(biggest_contour, True)
+                    approx = cv2.approxPolyDP(biggest_contour, epsilon, True)
+
+                    # Reshape from (N, 1, 2) to (N, 2) and cast to float32
+                    if len(approx) >= 3:
+                        polygon = approx.reshape(-1, 2).astype(np.float32)
+                        detection["mask"] = polygon
 
             detections.append(detection)
 
