@@ -73,6 +73,7 @@ import os
 from depth_anything_v2.dpt import DepthAnythingV2
 from ultralytics import YOLO
 from ultralytics import YOLOE
+from ultralytics.utils.plotting import colorize_depth
 # =============================================================================
 # CONFIGURATION
 # =============================================================================
@@ -105,6 +106,7 @@ YOLOV26_MODEL_PATH = "YoloModels/Yolo26n.pt" # Using the door frame model so we 
 YOLOE_MODEL_PATH = "YoloModels/yoloe-26n-seg.pt"
 DEPTH_MODEL_PATH   = "depthmodels/depth_anything_v2_vits.pth"
 TFLITE_PATH = "depthAnythingModelFaster/midasDepth.tflite"
+YOLO_DEPTH_PATH = "YoloModels/yolo26n-depth.pt"
 DEPTH_ENCODER      = 'vits'
 DEPTH_FEATURES     = 64
 DEPTH_OUT_CHANNELS = [48, 96, 192, 384]
@@ -171,7 +173,7 @@ COMBINED_STEER_COLOR = (0, 255, 255)  # yellow
 
 #Params for the better_steer function
 STEER_SENSITIVITY_DOOR = 0.5 # how strongly the direction responds to left-right differences when steering toward a door
-STEER_SENSITIVITY = 0.5  #  how strongly the direction responds to left-right differences
+STEER_SENSITIVITY = 0.2  #  how strongly the direction responds to left-right differences
 BLOCKED_SENSITIVITY = 0.7 # how much the direction should be adjusted when the center is blocked
 BLOCKED_THRESHOLD = 150   # above this center value, consider the forward path blocked and move away
 #Params for avoiding large objects
@@ -246,9 +248,11 @@ DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 cmap   = matplotlib.colormaps.get_cmap(DEPTH_COLORMAP)
 LUT = (cmap(np.arange(256))[:, :3] * 255).astype(np.uint8)[:, ::-1]
 print("loading models...")
+torch.set_num_threads(8)
 yolo = YOLO(YOLO_MODEL_PATH)
 yolo26 = YOLO(YOLOV26_MODEL_PATH)
 yoloe = YOLOE(YOLOE_MODEL_PATH)
+yolo_depth = YOLO(YOLO_DEPTH_PATH)
 #disable depthanything for now
 """
 depth_model = DepthAnythingV2(
@@ -282,6 +286,19 @@ act = Action()
 #voice = VoiceGoal(nav.set_goal, speaker)
 #if args.goal:
     #nav.set_goal(args.goal)
+
+def get_yolo_depth(frame):
+    results = yolo_depth(frame, verbose=False)[0]
+    depth = results.depth.data.cpu().numpy()
+    # Normalize depth map values to a visualizable 0-255 range
+    depth_min = depth.min() #min num in meters to show
+    depth_max = depth.max() #max num in meters to show
+    if depth_max - depth_min > 0:
+        depth_img = np.clip(((depth - depth_min) / (depth_max - depth_min) * 255), 0, 255).astype(np.uint8)
+        depth_img = 255 - depth_img#flip highest and lowest value for display
+    else:
+        depth_img = np.zeros_like(depth, dtype=np.uint8)
+    return depth_img, depth # return normalized and actual metric estimation
 
 def get_tflite_depth(frame):
     orig_h, orig_w, _ = frame.shape
@@ -676,6 +693,7 @@ def navigate():
             # Disable Depth Anything inference
 
             depth_map = get_tflite_depth(frame)  # run TFLITE depth estimation
+            #depth_map, depth_metric = get_yolo_depth(frame) #run yolo depth estimation
             depth_uint8 = depth_map.astype(np.uint8)
 
             direction = get_better_steer(depth_uint8)
