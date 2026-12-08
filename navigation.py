@@ -288,7 +288,7 @@ act = Action()
     #nav.set_goal(args.goal)
 
 def get_yolo_depth(frame):
-    results = yolo_depth(frame, verbose=False)[0]
+    results = yolo_depth(frame, verbose=False, device=DEVICE)[0]
     depth = results.depth.data.cpu().numpy()
     # Normalize depth map values to a visualizable 0-255 range
     depth_min = depth.min() #min num in meters to show
@@ -711,7 +711,7 @@ def navigate():
             # --- Door detection ---
             if frame_num % args.yolo_door_interval == 0:
                 yoloe.set_classes(["door", "doorway", "open floor"])
-                results = yoloe.predict(frame, verbose=False)
+                results = yoloe.predict(frame, verbose=False, device=DEVICE)
                 boxes   = results[0].boxes
                 obj_box_context_door = boxes.xyxy.cpu().round().int().tolist()
 
