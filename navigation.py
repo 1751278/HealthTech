@@ -72,7 +72,7 @@ import os
 
 from depth_anything_v2.dpt import DepthAnythingV2
 from ultralytics import YOLO
-from ultralytics import YOLOE
+from yoloE import YOLOE
 from ultralytics.utils.plotting import colorize_depth
 # =============================================================================
 # CONFIGURATION
@@ -251,7 +251,7 @@ print("loading models...")
 torch.set_num_threads(8)
 yolo = YOLO(YOLO_MODEL_PATH)
 yolo26 = YOLO(YOLOV26_MODEL_PATH)
-yoloe = YOLOE(YOLOE_MODEL_PATH)
+yoloe = YOLOE(YOLOE_MODEL_PATH, device=DEVICE)
 yolo_depth = YOLO(YOLO_DEPTH_PATH)
 #disable depthanything for now
 """
@@ -618,7 +618,8 @@ def navigate():
     committed_steer  = "^ FORWARD"   # the direction currently being acted on
     vote_buffer      = collections.deque(maxlen=HYSTERESIS_FRAMES)  # buffer of recent steer decisions for hysteresis voting
 
-    # FIX: track why the loop exited so the return value is accurate
+    # FIX: 
+    # why the loop exited so the return value is accurate
     exit_reason = "user_quit"
     latest_traj = None
 
@@ -711,7 +712,7 @@ def navigate():
             # --- Door detection ---
             if frame_num % args.yolo_door_interval == 0:
                 yoloe.set_classes(["door", "doorway", "open floor"])
-                results = yoloe.predict(frame, verbose=False, device=DEVICE)
+                results = yoloe.predict(frame, verbose=False)
                 boxes   = results[0].boxes
                 obj_box_context_door = boxes.xyxy.cpu().round().int().tolist()
 
@@ -720,7 +721,7 @@ def navigate():
             index = -1
             #Pick the best door (highest confidence) and use that to steer toward the door
             for i, box in enumerate(boxes):
-                label           = yoloe.names[int(box.cls[0])]
+                label           = results[0].names[int(box.cls[0])]
                 labels_door.append(label)
                 x1, y1, x2, y2 = map(int, box.xyxy[0])  # bounding box coordinates
                 color           = BOX_COLOR_DOOR
@@ -760,7 +761,7 @@ def navigate():
         labels_door = labels_door
         obj_box_context_door = obj_box_context_door
 
-        dummy_answer = {'action': 'straight', 'search': [], 'reasoning': ''}
+        dummy_answer = {'action': 'straight', 'search': ['door'], 'reasoning': ''}
         if act.get_action_state() != "in_progress" and start_llm:
             #LLM Handler
             #Should only be able to handle objects

@@ -130,6 +130,7 @@ class YOLOE:
         persist: bool = True,
     ) -> list[dict]:
         """Detect and track objects in one frame; detections include "track_id"."""
+        
         if frame is None:
             raise ValueError("frame cannot be None")
 
@@ -139,8 +140,8 @@ class YOLOE:
 
         results = self.model.track(frame, **kwargs)
         if not results:
+            print("No tracking results found. R U DUMB")
             return []
-
         return self._parse_result(results[0], with_ids=True)
 
     # description: Clear tracker state so new IDs start fresh (e.g. between videos or scenes).

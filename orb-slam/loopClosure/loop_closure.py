@@ -90,7 +90,7 @@ class LoopClosure:
 
             debug_end_time = time.perf_counter()
             debug_duration = debug_end_time - debug_start_time
-            print(debug_duration, " seconds for processing keyframes")
+            #print(debug_duration, " seconds for processing keyframes")
 
             return ranked[:n_candidates]
     
@@ -144,7 +144,7 @@ class LoopClosure:
 
         debug_end_time = time.perf_counter()
         debug_duration = debug_end_time - debug_start_time
-        print(debug_duration, " seconds for prefiltering candidates")
+        #print(debug_duration, " seconds for prefiltering candidates")
 
         return [(score, cand) for _, score, cand in ranked]
     def _process_candidates(self,candidates):
@@ -160,7 +160,7 @@ class LoopClosure:
                 return None
             
             for (score, candidate) in candidates:
-                print("Score: ", score, " Candidate KF: ", candidate.id, " Current KF: ", current_frame.id)
+                #print("Score: ", score, " Candidate KF: ", candidate.id, " Current KF: ", current_frame.id)
                 # check if using xFeat or sift
                 if self.model == "xFeat":
                     matches = self.match_function(
@@ -208,22 +208,16 @@ class LoopClosure:
 
                 yaw_rad = np.arctan2(R[0, 2], R[2, 2])
                 yaw_deg = np.degrees(yaw_rad)
-                print(f"Distance: {distance}, Yaw: {yaw_deg}")
+                #print(f"Distance: {distance}, Yaw: {yaw_deg}")
                 if num_inliers > 150 and ratio > 0.5 and abs(yaw_deg) < 10:
 
-                    print(
-                        f"LOOP FOUND! "
-                        f"KF {current_frame.id} -> KF {candidate.id} "
-                        f"({num_inliers}/{len(matches)})"
-                        f"(Score: {score:.3f})"
-                    )
                     debug_end_time = time.perf_counter()
                     debug_duration = debug_end_time - debug_start_time
-                    print(debug_duration, " seconds for processing candidates")
+                    #print(debug_duration, " seconds for processing candidates")
                     return candidate, R, t
             debug_end_time = time.perf_counter()
             debug_duration = debug_end_time - debug_start_time
-            print(debug_duration, " seconds for processing candidates")
+            #print(debug_duration, " seconds for processing candidates")
             return None
     def _update_trajectory(self, candidate, R, t, current_frame_number): #Gradually ramps up the amount of correction in order to correct the trajectory
     
@@ -339,11 +333,11 @@ class LoopClosure:
     
             #Debug Information:
     
-            print("\n========== LOOP CLOSURE ==========")
-            print("Candidate KF:", candidate.id)
-            print("Candidate frame:", candidate.frame_number)
-            print("Current frame:", current_frame_number)
-            print("==================================\n")
+            #print("\n========== LOOP CLOSURE ==========")
+            #print("Candidate KF:", candidate.id)
+            #print("Candidate frame:", candidate.frame_number)
+            #print("Current frame:", current_frame_number)
+            #print("==================================\n")
     def _maybe_fit_vlad(self):
             # Wait until enough keyframes exist to build a representative VLAD
             # codebook, then fit it once and re-encode all existing keyframes.
@@ -379,7 +373,7 @@ class LoopClosure:
 
             #if translation > 0.6 and rotation > 15:
             if frame_count % 15 == 0:
-                print("Keyframe created: ", self.next_keyframe_id, " translation: ", translation, " rotation: ", int(rotation))
+                #print("Keyframe created: ", self.next_keyframe_id, " translation: ", translation, " rotation: ", int(rotation))
                 self._create_keyframe(frame_count, kp_full, feats_full, orb_kp, orb_des)
                 candidates = self._process_keyframes()
                 if candidates:
@@ -389,7 +383,7 @@ class LoopClosure:
                         #self.trajectory[-1] = self.trajectory[result[0].frame_number]
                         return self.trajectory
         else:
-            print("Keyframe created: ", self.next_keyframe_id)
+            #print("Keyframe created: ", self.next_keyframe_id)
 
             # The first keyframe also uses the full dense 4096-feature
             # detection so it is not less descriptive than later keyframes.

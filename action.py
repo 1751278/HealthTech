@@ -103,7 +103,8 @@ class Action:
     def search(self, frame, trajectory, confidence_thresh=0.6, detect_num_frame_thresh=10):
         self.modified_frame = frame.copy()
         h, w = frame.shape[:2]
-        results = self.yoloE.predict(frame, retina_masks=True, verbose=False)
+        results = self.yoloE.track(frame, verbose=False)
+        #print("RESULT CONTENT:", results)
         result_dict = self.get_yolo_results(results, (h,w))
         self.floor_seg = None
         self.detections = []
@@ -190,59 +191,56 @@ class Action:
                 return self.modified_frame, best_angle
 
     # parse through yolo e results
-    def get_yolo_results(self, results, dim):
-        h,w = dim
-        if not results:
+    def get_yolo_results(self, detections, dim):
+        h, w = dim
+
+        if not detections:
             return []
 
-        boxes = results[0].boxes
-        if boxes is None or len(boxes) == 0:
-            return []
+        for detection in detections:
+            if "mask" not in detection:
+                continue
 
-        masks = results[0].masks
-        detections = []
-        for index, box in enumerate(boxes):
-            class_id = int(box.cls[0].item())
-            x1, y1, x2, y2 = map(int, box.xyxy[0].cpu().tolist())
-            score = float(box.conf[0].item())
-            class_name = (
-                str(results[0].names.get(class_id, class_id))
-                if isinstance(results[0].names, dict)
-                else str(results[0].names[class_id])
+            # Convert segmentation mask into a clean polygon
+            mask = detection["mask"]
+
+            # Wrapper returns the raw mask as a numpy array
+            clean_mask = mask.astype(np.uint8) * 255
+
+            kernel = cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE, (5, 5)
+            )
+            clean_mask = cv2.morphologyEx(
+                clean_mask, cv2.MORPH_OPEN, kernel
+            )
+            clean_mask = cv2.morphologyEx(
+                clean_mask, cv2.MORPH_CLOSE, kernel
             )
 
-            detection = {
-                "class_id": class_id,
-                "class_name": class_name,
-                "confidence": score,
-                "bbox": [x1, y1, x2, y2],
-            }
+            contours, _ = cv2.findContours(
+                clean_mask, cv2.RETR_EXTERNAL,
+                cv2.CHAIN_APPROX_SIMPLE
+            )
 
-            if masks is not None:
-                pts = masks.xy[index].astype(np.int32).reshape((-1, 1, 2))
-                clean_mask = np.zeros((h, w), dtype=np.uint8)
-                cv2.fillPoly(clean_mask, [pts], color=255)
-                # Remove thin lines, stray specks, and small holes
-                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-                clean_mask = cv2.morphologyEx(clean_mask, cv2.MORPH_OPEN, kernel)  # Removes thin lines/noise
-                clean_mask = cv2.morphologyEx(clean_mask, cv2.MORPH_CLOSE, kernel)  # Fills tiny internal gaps
+            if contours:
+                biggest_contour = max(
+                    contours, key=cv2.contourArea
+                )
 
-                contours, _ = cv2.findContours(
-                clean_mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                if contours:
-                    biggest_contour = max(contours, key=cv2.contourArea)
-                    epsilon_factor = 0.002
-                    epsilon = epsilon_factor * cv2.arcLength(biggest_contour, True)
-                    approx = cv2.approxPolyDP(biggest_contour, epsilon, True)
+                epsilon = 0.002 * cv2.arcLength(
+                    biggest_contour, True
+                )
+                approx = cv2.approxPolyDP(
+                    biggest_contour, epsilon, True
+                )
 
-                    # Reshape from (N, 1, 2) to (N, 2) and cast to float32
-                    if len(approx) >= 3:
-                        polygon = approx.reshape(-1, 2).astype(np.float32)
-                        detection["mask"] = polygon
-
-            detections.append(detection)
+                if len(approx) >= 3:
+                    detection["mask"] = approx.reshape(
+                        -1, 2
+                    ).astype(np.float32)
 
         return detections
+
     def apply_mask(self, frame, result):
         x1, y1, x2, y2 = map(int, result['bbox'])
         contour = result['mask'].astype(np.int32).reshape(-1, 1, 2)
