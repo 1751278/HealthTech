@@ -16,7 +16,7 @@ class Action:
         self.heading_degrees = None
         self.start_time = None
         self.action_state = "done"  # Can be "in_progress" or "done"
-
+        self.recall_self = False
         #tracking
         self.bounding_box = None
         self.is_tracking = False
@@ -66,6 +66,8 @@ class Action:
         h, w = frame.shape[:2]
         self.scale_back = max(h, w)/self.max_size
         if self.action_type == "target":
+            self.yoloE = yoloE
+            self.yoloE.set_classes(["door", "doorway", "open floor"])
             self.speak_non_blocking("SoundAssets/go_to_target.mp3")
             if track_objects == []:
                 print("Error: No track objects provided in action.py., tracked_objects: ", track_objects)
@@ -73,7 +75,10 @@ class Action:
                 return
             self.track_id = self.lookup_id_by_bbox(track_objects)
             if self.track_id == None:
-                print("Error: Could not find track ID for the given bounding box in action.py. Bounding box:", self.llm_dict["bbox"], " tracked_objects:", track_objects)
+                check_bbox = self.llm_dict["bbox"]
+
+                check_bbox = self.resize_func(check_bbox[0], check_bbox[1], check_bbox[2], check_bbox[3], self.scale_back)
+                print("Error: Could not find track ID for the given bounding box in action.py. Bounding box:", check_bbox, " tracked_objects:", track_objects)
                 self.reset() #Something went wrong, likely the LLM provided an invalid bounding box
                 return
         if self.action_type == "straight":
@@ -99,11 +104,14 @@ class Action:
         for class_id, track_id, bbox in tracked_objects:
             check_bbox = self.llm_dict["bbox"]
             check_bbox = self.resize_func(check_bbox[0], check_bbox[1], check_bbox[2], check_bbox[3], self.scale_back)
-            if bbox == check_bbox:
+            # compare the resized bounding box with the tracked object's bounding box but within a little tolerance
+            tolerance = 25  # Define a small tolerance for comparison
+            if all(abs(bbox[i] - check_bbox[i]) <= tolerance for i in range(4)):
                 return (class_id, track_id) #If they match, return the ids needed for tracking
         return None
     
     def track(self, frame, confidence_thresh=0.6):
+        self.modified_frame = frame.copy()
         #track object and go to object based on bounding box
         results = self.get_yolo_results(self.yoloE.track(frame, verbose=False), (frame.shape[0], frame.shape[1]))
         detections = ()
@@ -115,7 +123,7 @@ class Action:
                 self.modified_frame = self.apply_mask(self.modified_frame, detection)
 
             elif detection['confidence'] > confidence_thresh:
-                
+                print("Processing detection:", detection, " with track_id: ", self.track_id)
 
                 if self.track_id == (detection['class_id'],detection['track_id']): #If this is the object we are tracking, store it for calculations
                     self.lost = 0 # Reset the lost counter when the object is found
@@ -307,8 +315,12 @@ class Action:
         cv2.rectangle(frame, (x1, y1), (x2, y2), color=color1, thickness=2)  # Blue box
         cv2.putText(frame, class_name, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color1, 2)
         return frame
+    def recall(self): #Should we recall the llm?
+        v =  self.recall_self
+        self.recall_self = False
+        return v
     def reset(self): #Should just reset everything
-        print("Tung tung tung sahur is messing everything up")
+        self.recall_self = True
         self.action_state = "done"
         #tracking
         self.bounding_box = None
@@ -325,4 +337,3 @@ class Action:
         self.search_turning = [False, 0] #first value is whether to turn to search and second number is number of frames since turn begin
         self.traj_angle = 0
 
-        self.modified_frame = None

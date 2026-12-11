@@ -638,6 +638,7 @@ def navigate():
 
     start_llm = False 
     just_started = False #If start_llm has just been triggered, for one frame only
+    track_objects = []
     time.sleep(5) # give time for vo to start up and send the first trajectory
     #yoloe.set_classes(["door", "doorway", "open floor"])
     while True:
@@ -708,7 +709,6 @@ def navigate():
 
         
         labels_door = []
-        track_objects = []
         # --- Door detection ---
         if act.get_action_state() != "in_progress":
             if frame_num % args.yolo_door_interval == 0:
@@ -717,8 +717,9 @@ def navigate():
                 obj_box_context_door = [result['bbox'] for result in results] #For the llm
 
                 if not llm.is_busy() and (just_started or not start_llm):
-                    print("CHECK CHECK CHECK CHECK CHECK")
+                    
                     track_objects = [(result['class_id'], result['track_id'], result['bbox']) for result in results] #For tracking purposes
+                    print("CHECK CHECK CHECK CHECK CHECK, ", track_objects)
 
         
             
@@ -762,6 +763,9 @@ def navigate():
         obj_box_context_door = obj_box_context_door
 
         just_started = False
+        if act.recall():
+            print("Recalling LLM")
+            start_llm = True
         if act.get_action_state() != "in_progress" and start_llm:
 
 
@@ -772,6 +776,7 @@ def navigate():
                 if llm_response != old_llm_response: #Check if it is the same response as before
                     old_llm_response = llm_response
                     start_llm = False
+                    print("Packaging, ", track_objects)
                     act.update_action(llm_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=track_objects) #Updates the action state based on the LLM response
                 else:
                     print("LLM response is the same as the previous one.")
