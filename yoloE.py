@@ -140,7 +140,7 @@ class YOLOE:
 
         results = self.model.track(frame, **kwargs)
         if not results:
-            print("No tracking results found. R U DUMB")
+            
             return []
         return self._parse_result(results[0], with_ids=True)
 

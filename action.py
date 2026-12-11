@@ -20,12 +20,15 @@ class Action:
         #tracking
         self.bounding_box = None
         self.is_tracking = False
+        self.track_id = None #Tuple (class_id, track_id)
+
         #search
         self.search_objects = None
         self.yoloE = None 
         self.floor_seg = None
-        self.detections = None
         self.detected = [False, 0] #(is something detected, class, num frames detected)
+        self.search_id = None #(<class_id>, <track_id>), stores this to track this specific object during search
+        self.lost = 0 # Number of frames since the object was last detected
         self.search_turning = [False, 0] #first value is whether to turn to search and second number is number of frames since turn begin
         self.traj_angle = 0
 
@@ -47,7 +50,8 @@ class Action:
         thread.start()
 
     #Any time LLM calls for a new action call this function
-    def update_action(self, llm_dict, heading_degrees, frame, max_size, resize_func, yoloE):
+    def update_action(self, llm_dict, heading_degrees, frame, max_size, resize_func, yoloE, track_objects = []):
+        
         self.llm_dict = llm_dict
         self.action_type = llm_dict["action"]
         self.starting_heading_degrees = heading_degrees
@@ -63,12 +67,15 @@ class Action:
         self.scale_back = max(h, w)/self.max_size
         if self.action_type == "target":
             self.speak_non_blocking("SoundAssets/go_to_target.mp3")
-            self.bounding_box = llm_dict["bbox"]
-            self.bounding_box = self.resize_func(self.bounding_box[0], self.bounding_box[1], 
-                                                 self.bounding_box[2], self.bounding_box[3], self.scale_back)
-            print(self.bounding_box)
-            self.bounding_box_tracker = (self.bounding_box[0], self.bounding_box[1], self.bounding_box[2]-self.bounding_box[0], self.bounding_box[3]-self.bounding_box[1])  # Convert to (x, y, w, h)
-            self.tracker.init(frame, self.bounding_box_tracker)
+            if track_objects == []:
+                print("Error: No track objects provided in action.py., tracked_objects: ", track_objects)
+                self.reset()
+                return
+            self.track_id = self.lookup_id_by_bbox(track_objects)
+            if self.track_id == None:
+                print("Error: Could not find track ID for the given bounding box in action.py. Bounding box:", self.llm_dict["bbox"], " tracked_objects:", track_objects)
+                self.reset() #Something went wrong, likely the LLM provided an invalid bounding box
+                return
         if self.action_type == "straight":
             self.speak_non_blocking("SoundAssets/now_exploring.mp3")
             self.search_objects = llm_dict['search']
@@ -87,57 +94,106 @@ class Action:
                 self.action_state = "done"
                 self.start_time = None  # Reset the timer for future actions
         return turn_error
-    def track(self, frame):
+    
+    def lookup_id_by_bbox(self, tracked_objects):
+        for class_id, track_id, bbox in tracked_objects:
+            check_bbox = self.llm_dict["bbox"]
+            check_bbox = self.resize_func(check_bbox[0], check_bbox[1], check_bbox[2], check_bbox[3], self.scale_back)
+            if bbox == check_bbox:
+                return (class_id, track_id) #If they match, return the ids needed for tracking
+        return None
+    
+    def track(self, frame, confidence_thresh=0.6):
         #track object and go to object based on bounding box
-        success, bbox = self.tracker.update(frame)
-        bbox = self.resize_func(bbox[0], bbox[1], bbox[0]+bbox[2], bbox[1]+bbox[3], 1.0)
-        if success:
+        results = self.get_yolo_results(self.yoloE.track(frame, verbose=False), (frame.shape[0], frame.shape[1]))
+        detections = ()
+        
+        found_object = False #Have we found the object we are searching for
+        for detection in results:
+            if detection['class_name'] == "open floor" and detection['confidence'] > confidence_thresh-0.2:
+                self.floor_seg = detection['mask']
+                self.modified_frame = self.apply_mask(self.modified_frame, detection)
+
+            elif detection['confidence'] > confidence_thresh:
+                
+
+                if self.track_id == (detection['class_id'],detection['track_id']): #If this is the object we are tracking, store it for calculations
+                    self.lost = 0 # Reset the lost counter when the object is found
+                    found_object = True
+                    detections = (detection['class_name'], detection['bbox'])
+                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'], color1=(0, 255, 0)) #Distinguish it
+                else: #Everything else is ignored, but displayed
+                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'])
+
+                if detections:
+                    self.detected[1]+=1#add to total detection count
+                else:
+                    self.detected = [False, 0]
+        if not found_object:
+            self.lost += 1
+            if self.lost > 10: # If the object has been lost for more than 10 frames, reset the search
+                self.reset()
+                return 0 # Return a default value when the object is lost for too long
+        
+        if detections:
+            bbox = detections[1]
+
             bbox_center = (int((bbox[0] + bbox[2]) / 2), int((bbox[1] + bbox[3]) / 2))
             frame_center = (frame.shape[1] // 2, frame.shape[0] // 2)
             direction_error = bbox_center[0] - frame_center[0]
-            return bbox, direction_error
-        else:
-            self.action_state = "done"  # If tracking fails, consider the action done
-            return [0,0,0,0], 0  # Return None if tracking fails
+            return direction_error
+
+        print("No object detected")
+        return 0 # Return a default value when no object is detected
         
     def search(self, frame, trajectory, confidence_thresh=0.6, detect_num_frame_thresh=10):
         self.modified_frame = frame.copy()
         h, w = frame.shape[:2]
         results = self.yoloE.track(frame, verbose=False)
-        #print("RESULT CONTENT:", results)
         result_dict = self.get_yolo_results(results, (h,w))
         self.floor_seg = None
-        self.detections = []
+        detections = ()
+
+        found_object = False #Have we found the object we are searching for
         for detection in result_dict:
             if detection['class_name'] == "open floor" and detection['confidence'] > confidence_thresh-0.2:
                 self.floor_seg = detection['mask']
                 self.modified_frame = self.apply_mask(self.modified_frame, detection)
 
             elif detection['confidence'] > confidence_thresh:
-                self.detections.append((detection['class_name'], detection['bbox']))
-                self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'])
-                if self.detections:
+                
+                if self.search_id is None:
+                    self.search_id = (detection['class_id'],detection['track_id']) #Store first object detected during search
+
+
+                if self.search_id == (detection['class_id'],detection['track_id']): #If this is the object we are searching for, store it for calculations
+                    self.lost = 0 # Reset the lost counter when the object is found
+                    found_object = True
+                    detections = (detection['class_name'], detection['bbox'])
+                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'], color1=(0, 255, 0)) #Distinguish it
+                else: #Everything else is ignored, but displayed
+                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'])
+
+                if detections:
                     self.detected[1]+=1#add to total detection count
                 else:
                     self.detected = [False, 0]
+        if not found_object:
+            self.lost += 1
+            if self.lost > 10: # If the object has been lost for more than 10 frames, reset the search
+                self.reset()
+                return 0 # Return a default value when the object is lost for too long
         # When something is detected turn towards it 
         if self.detected[1]>detect_num_frame_thresh:
             if self.detected[0] == False:
                 self.speak_non_blocking("SoundAssets/turn.mp3")
             self.detected[0] = True
-            bboxs = np.array([data[1] for data in self.detections])
-            avr_bbox = np.mean(bboxs, axis=0)
-            box_center = (int((avr_bbox[0] + avr_bbox[2]) / 2), int((avr_bbox[1] + avr_bbox[3]) / 2))
+            bbox = np.array(detections[1])
+            box_center = (int((bbox[0] + bbox[2]) / 2), int((bbox[1] + bbox[3]) / 2))
             frame_center = (w//2, h//2)
-            diff = frame_center[0] - box_center[0]
-            if abs(diff) < 20:#within pixel range
-                if self.start_time is None:
-                    self.start_time = time.time()  # Start the timer
-                if self.timer(3):  # Wait for 3 seconds to ensure stability
-                    self.action_state = "done"
-                    self.start_time = None  # Reset the timer for future actions
-                    self.detected = [False, 0]
-            return frame_center[0] - box_center[0]
+            diff = box_center[0] - frame_center[0]
+
+            return max(-90, min(90, diff))
 
         #If no floor then turn to look around
         if self.floor_seg is None:
@@ -181,10 +237,7 @@ class Action:
                 turn_angle = self.turn()
                 return frame, max(-90, min(90, turn_angle))
             if self.action_type == "target":
-                bbox, direction_error = self.track(frame)
-                bbox_cv2 = bbox #[int(bbox[0]), int(bbox[1]), int(bbox[0]+bbox[2]), int(bbox[1]+bbox[3])]  # Convert to [x1, y1, x2, y2] format
-                self.modified_frame = frame.copy()
-                self.modified_frame = self.apply_bbox(self.modified_frame, bbox_cv2, "tracking")
+                direction_error = self.track(frame)
                 return self.modified_frame, max(-90, min(90, direction_error))
             if self.action_type == "straight":
                 best_angle = self.search(frame, trajectory)
@@ -249,8 +302,27 @@ class Action:
         frame = cv2.addWeighted(overlay, 0.4, frame, 0.6, 0)
         cv2.putText(frame, result['class_name'], (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
         return frame
-    def apply_bbox(self, frame, bbox, class_name):
+    def apply_bbox(self, frame, bbox, class_name, color1=(255, 0, 0)):
         x1, y1, x2, y2 = map(int, bbox)
-        cv2.rectangle(frame, (x1, y1), (x2, y2), color=(255, 0, 0), thickness=2)  # Blue box
-        cv2.putText(frame, class_name, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), color=color1, thickness=2)  # Blue box
+        cv2.putText(frame, class_name, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color1, 2)
         return frame
+    def reset(self): #Should just reset everything
+        print("Tung tung tung sahur is messing everything up")
+        self.action_state = "done"
+        #tracking
+        self.bounding_box = None
+        self.is_tracking = False
+        self.track_id = None #Tuple (class_id, track_id)
+        #search
+        self.search_objects = None
+        self.yoloE = None 
+        self.floor_seg = None
+
+        self.detected = [False, 0] #(is something detected, class, num frames detected)
+        self.search_id = None #(<class_id>, <track_id>), stores this to track this specific object during search
+        self.lost = 0
+        self.search_turning = [False, 0] #first value is whether to turn to search and second number is number of frames since turn begin
+        self.traj_angle = 0
+
+        self.modified_frame = None

@@ -90,7 +90,7 @@ GOAL_PROMPT = (
     "Targets can still be obstructed by minor obstacles "
     "because program can avoid using depth map. Prefer continuing toward a useful existing target when appropriate.\n\n"
     "For a bbox, return its coordinates in the image's pixel space. "
-    "Moving straight involves moving in a straight line, naturally avoiding obstances (which is handled automatically), and searching for a object \n"
+    "Moving straight involves moving in a straight line, naturally avoiding obstances (which is handled automatically), and searching for a object that is not currently visible, else, use bbox \n"
     "When giving the search object, please give a list of objects to search for in a string format. Stay general with these search terms, like door, sign, etc. \n"
     "For a turn, use degrees, with negative values meaning left and positive "
     "values meaning right.\n\n"
@@ -114,7 +114,7 @@ DEPTH_OUT_CHANNELS = [48, 96, 192, 384]
 # --- VO ---
 VO_venv = os.path.abspath("./orb-slam/.venv/Scripts/python.exe")
 VO_script = os.path.abspath("./orb-slam/run_vo.py")
-result = subprocess.Popen(
+sub = subprocess.Popen(
     [VO_venv, "-u", VO_script],
     cwd=os.path.dirname(VO_script), #Make the cwd the same as the script so it can find the calibration data
     #stdout=subprocess.PIPE, #As far as I understand, this is for prints
@@ -637,6 +637,7 @@ def navigate():
     combined_direction = 0
 
     start_llm = False 
+    just_started = False #If start_llm has just been triggered, for one frame only
     time.sleep(5) # give time for vo to start up and send the first trajectory
     #yoloe.set_classes(["door", "doorway", "open floor"])
     while True:
@@ -707,31 +708,30 @@ def navigate():
 
         
         labels_door = []
-        #only run yolo e in main loop if action not in progress
+        track_objects = []
+        # --- Door detection ---
         if act.get_action_state() != "in_progress":
-            # --- Door detection ---
             if frame_num % args.yolo_door_interval == 0:
                 yoloe.set_classes(["door", "doorway", "open floor"])
-                results = yoloe.predict(frame, verbose=False)
-                boxes   = results[0].boxes
-                obj_box_context_door = boxes.xyxy.cpu().round().int().tolist()
+                results = yoloe.track(frame, verbose=False)
+                obj_box_context_door = [result['bbox'] for result in results] #For the llm
+
+                if not llm.is_busy() and (just_started or not start_llm):
+                    print("CHECK CHECK CHECK CHECK CHECK")
+                    track_objects = [(result['class_id'], result['track_id'], result['bbox']) for result in results] #For tracking purposes
+
+        
+            
+            
 
             # --- Draw Frame ---
-            max_conf = 0
-            index = -1
-            #Pick the best door (highest confidence) and use that to steer toward the door
-            for i, box in enumerate(boxes):
-                label           = results[0].names[int(box.cls[0])]
+            for result in results:
+                label           = result['class_name']
                 labels_door.append(label)
-                x1, y1, x2, y2 = map(int, box.xyxy[0])  # bounding box coordinates
-                color           = BOX_COLOR_DOOR
-                conf = box.conf.item()
-                if conf > max_conf and conf > DOOR_CONFIDENCE_THRESHOLD and 'door' in label:
-                    max_conf = conf
-                    index = i
-                cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)  # draw box
+                x1, y1, x2, y2 = map(int, result['bbox'])  # bounding box coordinates
+                cv2.rectangle(frame, (x1, y1), (x2, y2), BOX_COLOR_DOOR, 2)  # draw box
                 cv2.putText(frame, label, (x1, y1 - 5),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)  # draw label
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, BOX_COLOR_DOOR, 1)  # draw label
 
 
 
@@ -761,29 +761,36 @@ def navigate():
         labels_door = labels_door
         obj_box_context_door = obj_box_context_door
 
-        dummy_answer = {'action': 'straight', 'search': ['door'], 'reasoning': ''}
+        just_started = False
         if act.get_action_state() != "in_progress" and start_llm:
-            #LLM Handler
-            #Should only be able to handle objects
-            if not llm.is_busy() and start_llm:
-                resized_frame, obj_box_context = llm_processor.preprocess(save_frame, obj_box_context_door) #Rescale the frame for the LLM
-                llm_context = llm_processor.make_context(args.goal, resized_frame, obj_box_context,labels_door) #Formats the context for the LLM so that the LLM can add it to the end of the prompt
-                accepted = llm_processor.process_frame(resized_frame, context=llm_context) #Send the frame to the LLM, if the LLM can query, it will
-            while llm.is_busy():# wait for the LLM to finish processing to get result
-                audio_state["left_vol"] = 0.0
-                audio_state["right_vol"] = 0.0
-            time.sleep(0.1) #Sleep for a bit 
+
+
+
             #LLM Reciever
             llm_response = llm_processor.get_result() #Gets the latest LLM result, not necessarily new from the last frame. Format is described in the prompt
-            print(llm_response)
             if llm_response is not None:
                 if llm_response != old_llm_response: #Check if it is the same response as before
                     old_llm_response = llm_response
-                    act.update_action(dummy_answer, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe) #Updates the action state based on the LLM response
+                    start_llm = False
+                    act.update_action(llm_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=track_objects) #Updates the action state based on the LLM response
                 else:
                     print("LLM response is the same as the previous one.")
                 
+            #LLM Handler
+            #Should only be able to handle objects
+            if not llm.is_busy() and start_llm:
+                print("MAILED!!!!!")
+                resized_frame, obj_box_context = llm_processor.preprocess(save_frame, obj_box_context_door) #Rescale the frame for the LLM
+                llm_context = llm_processor.make_context(args.goal, resized_frame, obj_box_context,labels_door) #Formats the context for the LLM so that the LLM can add it to the end of the prompt
+                accepted = llm_processor.process_frame(resized_frame, context=llm_context) #Send the frame to the LLM, if the LLM can query, it will
+            if llm.is_busy():# wait for the LLM to finish processing to get result
+                audio_state["left_vol"] = 0.0
+                audio_state["right_vol"] = 0.0
+            
+            
+
         if act.get_action_state() == "in_progress":
+            start_llm = False
             modified_frame, combined_direction = act.get_update_dir(frame.copy(), heading_degrees, trajectory)
             frame = modified_frame
 
@@ -830,7 +837,8 @@ def navigate():
             voice.listen_async()     # push-to-talk; saying "stop" cancels the goal
         elif key == ord('s'):
             start_llm = True
-            act.action_state = "done" #Reset the action state so that the LLM can start processing again
+            just_started = True
+            act.reset()
 
         # Increment frame counter
         frame_num += 1
@@ -844,8 +852,8 @@ def navigate():
     cv2.destroyAllWindows()
 
 
-    result.terminate()  # terminate the ZMQ context
-    result.wait()
+    sub.terminate()  # terminate the ZMQ context
+    sub.wait()
     print("ZMQ process terminated.")
     sender.setsockopt(zmq.LINGER, 0)
     sender.close()

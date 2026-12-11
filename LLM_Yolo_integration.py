@@ -66,6 +66,7 @@ class LLMProcessor:
         return False
 
     def get_result(self): #Return the latest LLM result as a dictionary.
+        time.sleep(0.1) #Sleep for a bit to allow the LLM to update its latest description
         if self.last_response != self.llm.latest_description(): #If these two don't match, update the last response and store a new context object
             self.last_response = self.llm.latest_description()
             if self.utilize_past_responses:

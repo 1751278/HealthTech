@@ -302,7 +302,7 @@ class LLMVisionAssistant:
                 "properties": {
                     "action": {
                         "type": "String",
-                        "description": "Either: 'turn','target', or 'straight'. 'turn' means to rotate in place, 'target' means to move toward a specific object, and 'straight' means to move forward while searching for objects.",
+                        "description": "Either: 'turn','target', or 'straight'. 'turn' means to rotate in place, 'target' means to move toward a specific visible object, and 'straight' means to move forward while searching for currently non-visible objects.",
                     },
                     "bbox": {
                         "type": "ARRAY",
