@@ -123,7 +123,6 @@ class Action:
                 self.modified_frame = self.apply_mask(self.modified_frame, detection)
 
             elif detection['confidence'] > confidence_thresh:
-                print("Processing detection:", detection, " with track_id: ", self.track_id)
 
                 if self.track_id == (detection['class_id'],detection['track_id']): #If this is the object we are tracking, store it for calculations
                     self.lost = 0 # Reset the lost counter when the object is found

@@ -719,7 +719,6 @@ def navigate():
                 if not llm.is_busy() and (just_started or not start_llm):
                     
                     track_objects = [(result['class_id'], result['track_id'], result['bbox']) for result in results] #For tracking purposes
-                    print("CHECK CHECK CHECK CHECK CHECK, ", track_objects)
 
         
             
@@ -776,7 +775,6 @@ def navigate():
                 if llm_response != old_llm_response: #Check if it is the same response as before
                     old_llm_response = llm_response
                     start_llm = False
-                    print("Packaging, ", track_objects)
                     act.update_action(llm_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=track_objects) #Updates the action state based on the LLM response
                 else:
                     print("LLM response is the same as the previous one.")
@@ -784,7 +782,6 @@ def navigate():
             #LLM Handler
             #Should only be able to handle objects
             if not llm.is_busy() and start_llm:
-                print("MAILED!!!!!")
                 resized_frame, obj_box_context = llm_processor.preprocess(save_frame, obj_box_context_door) #Rescale the frame for the LLM
                 llm_context = llm_processor.make_context(args.goal, resized_frame, obj_box_context,labels_door) #Formats the context for the LLM so that the LLM can add it to the end of the prompt
                 accepted = llm_processor.process_frame(resized_frame, context=llm_context) #Send the frame to the LLM, if the LLM can query, it will
