@@ -1,8 +1,12 @@
 import cv2
 from yoloE import YOLOE
+import torch
+
+DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 # Initialize the YOLOE model with the path to the checkpoint
-model = YOLOE(model_path="YoloModels/yoloe-26s-seg.pt")
+model = YOLOE(model_path="YoloModels/yoloe-26s-seg.pt", device=DEVICE)
+model.set_classes(["door", "door way", "portal", "exit", "entrance"])
 
 # Open the webcam ONCE, outside the loop
 cap = cv2.VideoCapture(1)
@@ -30,12 +34,13 @@ try:
             id_text = f"ID {track_id}" if track_id is not None else "ID -"
 
             # Draw bounding box
-            cv2.rectangle(frame, (bbox[0], bbox[1]), (bbox[2], bbox[3]), (0, 255, 0), 2)
+            cv2.rectangle(frame, (bbox[0], bbox[1]), (bbox[2], bbox[3]), (0, 255, 0), 4)
             # Put label, confidence, and track ID
             cv2.putText(frame, f"{label} ({confidence:.2f}) {id_text}", (bbox[0], max(bbox[1] - 10, 15)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 0), 4)
 
         # Display the frame with detections
+        frame = cv2.resize(frame, (360, 640))
         cv2.imshow("YOLOE Tracking", frame)
 
         # Break the loop if 'q' is pressed
