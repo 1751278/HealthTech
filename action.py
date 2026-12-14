@@ -96,7 +96,7 @@ class Action:
             if self.start_time is None:
                 self.start_time = time.time()  # Start the timer
             if self.timer(3):  # Wait for 3 seconds to ensure stability
-                self.action_state = "done"
+                self.reset()
                 self.start_time = None  # Reset the timer for future actions
         return turn_error
     
@@ -163,7 +163,7 @@ class Action:
 
         found_object = False #Have we found the object we are searching for
         for detection in result_dict:
-            if detection['class_name'] == "open floor" and detection['confidence'] > confidence_thresh-0.2:
+            if detection['class_name'] == "open floor" and detection['confidence'] > confidence_thresh-0.4:
                 self.floor_seg = detection['mask']
                 self.modified_frame = self.apply_mask(self.modified_frame, detection)
 
@@ -185,13 +185,13 @@ class Action:
                     self.detected[1]+=1#add to total detection count
                 else:
                     self.detected = [False, 0]
-        if not found_object:
+        if not found_object and self.search_id is not None:
             self.lost += 1
             if self.lost > 10: # If the object has been lost for more than 10 frames, reset the search
                 self.reset()
                 return 0 # Return a default value when the object is lost for too long
         # When something is detected turn towards it 
-        if self.detected[1]>detect_num_frame_thresh:
+        if self.detected[1]>detect_num_frame_thresh  and detections:
             if self.detected[0] == False:
                 self.speak_non_blocking("SoundAssets/turn.mp3")
             self.detected[0] = True

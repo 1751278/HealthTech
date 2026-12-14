@@ -125,7 +125,7 @@ sub = subprocess.Popen(
 
 
 # --- Capture ---
-DEFAULT_SOURCE   = '1'    # Camera index or file path
+DEFAULT_SOURCE   = '0'    # Camera index or file path
 FRAME_WIDTH      = 360
 FRAME_HEIGHT     = 640
 DEPTH_INFER_SIZE = 256    # Resolution passed to depth model inference
@@ -712,7 +712,7 @@ def navigate():
         # --- Door detection ---
         if act.get_action_state() != "in_progress":
             if frame_num % args.yolo_door_interval == 0:
-                yoloe.set_classes(["door", "doorway", "open floor"])
+                yoloe.set_classes(["door", "doorway", "door frame", "open door"])
                 results = yoloe.track(frame, verbose=False)
                 obj_box_context_door = [result['bbox'] for result in results] #For the llm
 
@@ -770,12 +770,13 @@ def navigate():
 
 
             #LLM Reciever
+            dummy_response = {'action': 'straight', 'search': [], 'reasoning': ''}
             llm_response = llm_processor.get_result() #Gets the latest LLM result, not necessarily new from the last frame. Format is described in the prompt
             if llm_response is not None:
                 if llm_response != old_llm_response: #Check if it is the same response as before
                     old_llm_response = llm_response
                     start_llm = False
-                    act.update_action(llm_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=track_objects) #Updates the action state based on the LLM response
+                    act.update_action(dummy_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=track_objects) #Updates the action state based on the LLM response
                 else:
                     print("LLM response is the same as the previous one.")
                 

@@ -107,6 +107,7 @@ To make this permanent so new PowerShell windows find `uv` automatically:
 ```powershell
 [Environment]::SetEnvironmentVariable("Path", "C:\Users\<YourUsername>\.local\bin;" + [Environment]::GetEnvironmentVariable("Path", "User"), "User")
 ```
+# 
 
 **3. Create and activate a virtual environment:**
 ```powershell
