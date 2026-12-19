@@ -5,7 +5,7 @@ import torch
 DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 # Initialize the YOLOE model with the path to the checkpoint
-model = YOLOE(model_path="YoloModels/yoloe-26s-seg.pt", device=DEVICE)
+model = YOLOE(model_path="yoloe-26n-seg.pt", device=DEVICE)
 model.set_classes(["door", "door way", "portal", "exit", "entrance"])
 
 # Open the webcam ONCE, outside the loop

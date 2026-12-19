@@ -34,7 +34,8 @@ class YOLOE:
         self.tracker = tracker
         self.classes = list(classes) if classes is not None else ["door", "doorway"] # ADJUST HERE FOR DEFAULT CLASSES
         self.model = UltralyticsYOLOE(model_path)
-        self.set_classes(self.classes)
+        if "pf" not in model_path:
+            self.set_classes(self.classes)
 
     # args: classes
     # description: Set the text prompts used for open-vocabulary detection. Raises ValueError if classes is empty.

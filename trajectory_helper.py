@@ -63,7 +63,7 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, angular_step=10
     if ray_lengths[-1][0]>ray_lengths[-2][0]:
         maxima_values.append(ray_lengths[-1])
 
-    print(maxima_values)
+    #print(maxima_values)
     filtered = [lengths for lengths in maxima_values if lengths[0]>min_ray_length]#filter out any rays that are not long enough
 
     enough_clearance = []#find if there is enough clearance to go through path
