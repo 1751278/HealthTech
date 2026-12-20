@@ -804,12 +804,12 @@ def navigate():
         smooth_direction = np.sum(directionArray)
         ### Direction should be finalized at this point
 
-        if smooth_direction > 0:
-            audio_state["left_vol"] = 0.0
-            audio_state["right_vol"] = abs(smooth_direction)/90.0 # scale volume by how strong the turn is
-        else:
-            audio_state["right_vol"] = 0.0
-            audio_state["left_vol"] = abs(smooth_direction)/90.0 # scale volume by how strong the turn is
+        upper_mag = (abs(smooth_direction)+90)/180   # scale volume by how strong the turn is relative to the polar opposite side. It ranges from 0 to 1.
+        lower_mag = 1 - upper_mag   # scale volume by how strong the turn is relative to the our polar. It ranges from 0 to 1.
+        
+        audio_state["left_vol"] = lower_mag if smooth_direction >= 0 else upper_mag
+        audio_state["right_vol"] = upper_mag if smooth_direction >= 0 else lower_mag
+
 
 
 
