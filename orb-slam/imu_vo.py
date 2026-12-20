@@ -12,6 +12,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import torch
 import serial
+from loopClosure.loop_closure import LoopClosure as lc
 import time
 from scipy.spatial.transform import Rotation as Rot
 
@@ -77,7 +78,7 @@ is_connected_imu = False
 is_connected_lock = threading.Lock()
 
 def IMU_READER(stop_signal):
-    COM_PORT = 'COM17' # COM17 for KENSHI, COM3 for SAHIR
+    COM_PORT = 'COM13' # COM13 for KENSHI, COM3 for SAHIR
     BAUD_RATE = 115200
 
     print(f"Connecting to ESP32 on {COM_PORT}...")
@@ -97,7 +98,10 @@ def IMU_READER(stop_signal):
                 split_data = decoded_data.split("/")
 
                 with imu_lock:
-                    imu_data = [float(split_data[0]), float(split_data[1]), float(split_data[2])]
+                    try:
+                        imu_data = [float(split_data[0]), float(split_data[1]), -float(split_data[2])]
+                    except:
+                        pass
 
         with is_connected_lock:
             is_connected_imu = True
@@ -109,7 +113,10 @@ def IMU_READER(stop_signal):
                 split_data = decoded_data.split("/")
 
                 with imu_lock:
-                    imu_data = [float(split_data[0]), float(split_data[1]), float(split_data[2])]
+                    try:
+                        imu_data = [float(split_data[0]), float(split_data[1]), -float(split_data[2])]
+                    except:
+                        pass
             if stop_signal.is_set():
                 break
     except serial.SerialException as e:
@@ -164,6 +171,7 @@ class MonocularVO:
         self.prev_gray = None
         self.prev_kp = None
         self.prev_des = None
+        self.prev_feats = None
 
         self.cur_R = np.eye(3)
         self.cur_t = np.zeros((3, 1))
@@ -177,6 +185,7 @@ class MonocularVO:
         # unless an external scale is supplied every frame)
         self.trajectory = [self.cur_t.copy()]
         self.num_inlier_matches = 0
+        self.lc = lc(self._match,self.K,"orb", self.device)
         self.loop_closure_detected = False  # Placeholder for future loop closure detection
 
     def _end_imu_thread(self):
@@ -326,13 +335,13 @@ class MonocularVO:
         kp_np = kp_full[: self.n_features]
 
         if self.prev_gray is None:
-            self.prev_gray, self.prev_kp, self.prev_des = gray, kp, des
+            self.prev_gray, self.prev_kp, self.prev_des, self.prev_feats = gray, kp, des, feats
             return kp, []
 
         matches = self._match(self.prev_des, des)
 
         if len(matches) < self.min_matches:
-            self.prev_gray, self.prev_kp, self.prev_des = gray, kp, des
+            self.prev_gray, self.prev_kp, self.prev_des, self.prev_feats = gray, kp, des, feats
             return kp, matches
         
 
@@ -344,7 +353,7 @@ class MonocularVO:
         )
 
         if E is None or E.shape != (3, 3):
-            self.prev_gray, self.prev_kp, self.prev_des = gray, kp, des
+            self.prev_gray, self.prev_kp, self.prev_des, self.prev_feats = gray, kp, des, feats
             return kp, matches
 
         _, R, t, pose_mask = cv2.recoverPose(E, pts_cur, pts_prev, self.K, mask=mask)
@@ -354,18 +363,17 @@ class MonocularVO:
         if self.num_inlier_matches >= self.min_matches:
             self.cur_t = self.cur_t + scale * (self.cur_R @ t)
 
-            print(np.asarray(self.cur_t, dtype=np.float64).reshape(3))# print 3d position 
+            #print(np.asarray(self.cur_t, dtype=np.float64).reshape(3))# print 3d position 
 
             #self.cur_R = R @ self.cur_R
             self._get_imu_data()
             self.cur_R = self._convert_to_R(self.imu_angle)# from imu
-            self.trajectory.append(self.cur_t.copy())
 
         # Record the pose on every frame, including frames where the pose
         # update was rejected. This keeps trajectory length 1:1 with frames.
         self.trajectory.append(self.cur_t.copy())
 
-        traj = None#self.lc.process_loop_check(self.cur_R, self.cur_t, frame_count, kp_full, feats_full, kp, des, self.trajectory)
+        traj = self.lc.process_loop_check(self.cur_R, self.cur_t, frame_count, kp_full, feats_full, kp, des, self.trajectory)
 
         if traj:
             self.trajectory = traj
@@ -375,7 +383,7 @@ class MonocularVO:
         else:
             self.loop_closure_detected = False
             
-        self.prev_gray, self.prev_kp, self.prev_des = gray, kp, des
+        self.prev_gray, self.prev_kp, self.prev_des, self.prev_feats = gray, kp, des, feats
         return kp, matches
 
 

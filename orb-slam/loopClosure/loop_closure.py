@@ -333,11 +333,11 @@ class LoopClosure:
     
             #Debug Information:
     
-            #print("\n========== LOOP CLOSURE ==========")
-            #print("Candidate KF:", candidate.id)
-            #print("Candidate frame:", candidate.frame_number)
-            #print("Current frame:", current_frame_number)
-            #print("==================================\n")
+            print("\n========== LOOP CLOSURE ==========")
+            print("Candidate KF:", candidate.id)
+            print("Candidate frame:", candidate.frame_number)
+            print("Current frame:", current_frame_number)
+            print("==================================\n")
     def _maybe_fit_vlad(self):
             # Wait until enough keyframes exist to build a representative VLAD
             # codebook, then fit it once and re-encode all existing keyframes.
