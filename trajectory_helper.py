@@ -90,7 +90,7 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, prev_angle = No
 
     best_angle = None
     if maxima_values_2:
-        possible_angles = [data[1] for data in enough_clearance]
+        possible_angles = [data[1] for data in maxima_values_2]
         best_angle = min(possible_angles, key=lambda x: abs(x - traj_angle))
             
     return best_angle
