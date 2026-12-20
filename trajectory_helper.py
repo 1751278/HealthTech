@@ -46,7 +46,7 @@ def find_best_traj_angle(trajectory, current_angle, prev_angle = None, angular_s
 
     return best_angle
 
-def find_best_navigation_direction(frame, floor_seg, traj_angle, angular_step=10, min_ray_length=100, clearance_width=80):
+def find_best_navigation_direction(frame, floor_seg, traj_angle, prev_angle = None, angular_step=5, min_ray_length=100, clearance_width=50):
     h, w = frame.shape[:2]
     polygon = Polygon(floor_seg)
     start_point = (w//2, h-10)  # (x, y) in cv2 coordinate system
@@ -70,8 +70,8 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, angular_step=10
     for distance, angle_deg in filtered:
         left_start = (start_point[0] - (clearance_width//2), start_point[1])
         right_start = (start_point[0] + (clearance_width//2), start_point[1])
-        if (find_distance_edge(left_start, max_ray_length, angle_deg, polygon)[0] > distance*0.6 and
-            find_distance_edge(right_start, max_ray_length, angle_deg, polygon)[0] > distance*0.6):
+        if (find_distance_edge(left_start, max_ray_length, angle_deg-10, polygon)[0] > distance*0.6 and
+            find_distance_edge(right_start, max_ray_length, angle_deg+10, polygon)[0] > distance*0.6):
             enough_clearance.append((distance, angle_deg))
 
     #print(f"enough_clearance:{enough_clearance}")
@@ -90,7 +90,7 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, angular_step=10
 
     best_angle = None
     if maxima_values_2:
-        possible_angles = [data[1] for data in maxima_values_2]
+        possible_angles = [data[1] for data in enough_clearance]
         best_angle = min(possible_angles, key=lambda x: abs(x - traj_angle))
             
     return best_angle

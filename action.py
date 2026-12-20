@@ -31,6 +31,7 @@ class Action:
         self.lost = 0 # Number of frames since the object was last detected
         self.search_turning = [False, 0] #first value is whether to turn to search and second number is number of frames since turn begin
         self.traj_angle = 0
+        self.seg_angle = 0
 
         self.modified_frame = None
         try:
@@ -212,7 +213,7 @@ class Action:
             return 90 #turn 90 degrees
         else: #find best direction to go in 
             self.traj_angle = traj_helper.find_best_traj_angle(trajectory, self.heading_degrees, prev_angle = self.traj_angle)
-            self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, self.traj_angle-(self.heading_degrees-90))
+            self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, self.traj_angle-(self.heading_degrees-90), prev_angle = self.seg_angle)
             if self.seg_angle is not None:
                 if self.search_turning[0]==True:
                     pass
