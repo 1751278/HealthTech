@@ -154,7 +154,7 @@ class Action:
         print("No object detected")
         return 0 # Return a default value when no object is detected
         
-    def search(self, frame, trajectory, confidence_thresh=0.6, detect_num_frame_thresh=10):
+    def search(self, frame, trajectory, depth_direction, confidence_thresh=0.6, detect_num_frame_thresh=10):
         self.modified_frame = frame.copy()
         h, w = frame.shape[:2]
         results = self.yoloE.track(frame, verbose=False)
@@ -189,17 +189,25 @@ class Action:
         if not found_object and self.search_id is not None:
             self.lost += 1
             if self.lost > 10: # If the object has been lost for more than 10 frames, reset the search
-                self.reset()
+                self.search_id = None
                 return 0 # Return a default value when the object is lost for too long
         # When something is detected turn towards it 
         if self.detected[1]>detect_num_frame_thresh  and detections:
             if self.detected[0] == False:
+                self.start_time = None# reset timer in case it is still counting
                 self.speak_non_blocking("SoundAssets/turn.mp3")
             self.detected[0] = True
             bbox = np.array(detections[1])
             box_center = (int((bbox[0] + bbox[2]) / 2), int((bbox[1] + bbox[3]) / 2))
             frame_center = (w//2, h//2)
             diff = box_center[0] - frame_center[0]
+
+            if abs(diff)<20:
+                if self.start_time is None:
+                    self.start_time = time.time()  # Start the timer
+                if self.timer(3):  # Wait for 3 seconds to ensure stability
+                    self.reset()
+                    self.start_time = None  # Reset the timer for future actions
 
             return max(-90, min(90, diff))
 
@@ -210,10 +218,10 @@ class Action:
                 pass
                 #self.speak_non_blocking("SoundAssets/turn.mp3")
             self.search_turning[1] += 1
-            return 90 #turn 90 degrees
+            return abs(depth_direction)/depth_direction * 90
         else: #find best direction to go in 
             self.traj_angle = traj_helper.find_best_traj_angle(trajectory, self.heading_degrees, prev_angle = self.traj_angle)
-            self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, self.traj_angle-(self.heading_degrees-90), prev_angle = self.seg_angle)
+            self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, self.traj_angle-(self.heading_degrees-90), depth_direction, prev_angle = self.seg_angle)
             if self.seg_angle is not None:
                 if self.search_turning[0]==True:
                     pass
@@ -226,7 +234,7 @@ class Action:
                     pass
                     #self.speak_non_blocking("SoundAssets/turn.mp3")
                 self.search_turning[1] += 1
-                return 90 #turn 90 degrees
+                return abs(depth_direction)/depth_direction * 90# turn in direction of depth direction to find floor
 
     def timer(self, duration):
         #Simple timer function to check if the specified duration has passed
@@ -239,7 +247,7 @@ class Action:
     def get_action_state(self):
         return self.action_state #returns if action is done or in progress
     
-    def get_update_dir(self, frame, heading_degrees, trajectory):
+    def get_update_dir(self, frame, heading_degrees, trajectory, depth_direction):
             self.heading_degrees = heading_degrees
             if self.action_type == "turn":
                 turn_angle = self.turn()
@@ -248,7 +256,7 @@ class Action:
                 direction_error = self.track(frame)
                 return self.modified_frame, max(-90, min(90, direction_error))
             if self.action_type == "straight":
-                best_angle = self.search(frame, trajectory)
+                best_angle = self.search(frame, trajectory, depth_direction)
                 return self.modified_frame, best_angle
 
     # parse through yolo e results

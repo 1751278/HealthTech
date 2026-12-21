@@ -695,8 +695,8 @@ def navigate():
         if frame_num % args.depth_interval == 0:
             # Disable Depth Anything inference
 
-            depth_map = get_tflite_depth(frame)  # run TFLITE depth estimation
-            #depth_map, depth_metric = get_yolo_depth(frame) #run yolo depth estimation
+            #depth_map = get_tflite_depth(frame)  # run TFLITE depth estimation
+            depth_map, depth_metric = get_yolo_depth(frame) #run yolo depth estimation
             depth_uint8 = depth_map.astype(np.uint8)
 
             direction = get_better_steer(depth_uint8)
@@ -794,7 +794,7 @@ def navigate():
 
         if act.get_action_state() == "in_progress":
             start_llm = False
-            modified_frame, combined_direction = act.get_update_dir(frame.copy(), heading_degrees, trajectory)
+            modified_frame, combined_direction = act.get_update_dir(frame.copy(), heading_degrees, trajectory, direction)
             frame = modified_frame
 
         #smoothen direction with moving average
@@ -803,8 +803,9 @@ def navigate():
         directionArray = direction_history * direction_smoothen
         smooth_direction = np.sum(directionArray)
         ### Direction should be finalized at this point
+        SOUND_DIR_SENSITIVITY = 1.5 # sensitivity of the direction of sound->higher the number, small direction change is louder
 
-        upper_mag = (abs(smooth_direction)+90)/180   # scale volume by how strong the turn is relative to the polar opposite side. It ranges from 0 to 1.
+        upper_mag = math.sqrt((abs(smooth_direction)+90)/180)   # scale volume by how strong the turn is relative to the polar opposite side. It ranges from 0 to 1.
         lower_mag = 1 - upper_mag   # scale volume by how strong the turn is relative to the our polar. It ranges from 0 to 1.
         
         audio_state["left_vol"] = lower_mag if smooth_direction >= 0 else upper_mag
@@ -816,10 +817,10 @@ def navigate():
         ##################### Draw Arrows
         start_point = (w//2, h//2)
 
-        end_point = (int(math.sin(math.radians(smooth_direction)) * 100 + w//2), int(-math.cos(math.radians(smooth_direction)) * 100 + h//2))
+        end_point = (int(math.sin(math.radians(smooth_direction)) * 200 + start_point[0]), int(-math.cos(math.radians(smooth_direction)) * 200 + start_point[1]))
         cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
 
-        end_point = (int(math.sin(math.radians(combined_direction)) * 100 + w//2), int(-math.cos(math.radians(combined_direction)) * 100 + h//2))
+        end_point = (int(math.sin(math.radians(combined_direction)) * 100 + start_point[0]), int(-math.cos(math.radians(combined_direction)) * 100 + start_point[1]))
         cv2.arrowedLine(frame, start_point, end_point, (255, 0, 0), 2)  # draws blue arrow for FINAL direction
 
         #nav.draw(frame)
