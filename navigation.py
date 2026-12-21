@@ -41,6 +41,8 @@ from goal_nav import GoalNav, Speaker, VoiceGoal
 from llm_vision import LLMVisionAssistant
 from LLM_Yolo_integration import LLMProcessor
 from action import Action
+from audio import SpatialPanner, load_mono_audio
+import traceback
 
 ip_address = "127.0.0.1"
 port1 = "5555"
@@ -132,19 +134,11 @@ DEPTH_INFER_SIZE = 256    # Resolution passed to depth model inference
 
 # --- Audio ---
 print("loading audio... check the constants section to change the sound file.")
-AUDIO_DATA, SAMPLE_RATE = sf.read("SoundAssets/jazz.mp3") #CHANGE THIS FOR DIFFERENT SOUND, I FOUND THIS ONLINE IM SORRY
-audio_location = 0  # current position in the audio file (in samples)
-# Audio params for non-blocking sounds
-sample_rate = 44100
-phase = 0.0
+AUDIO_PATH = "SoundAssets/jazz.mp3"
+SAMPLE_RATE = 48000
+BLOCK_SIZE = 256
+MAX_ITD_SAMPLES = max(2, int(0.00065 * SAMPLE_RATE))  # ~0.65 ms max ear-to-ear delay
 
-# Shared state that the main loop can modify dynamically
-audio_state = {
-    "left_freq": 440.0,
-    "right_freq": 440.0,
-    "left_vol": 0.0,
-    "right_vol": 0.0
-}
 
 # --- Processing intervals (run every N frames) ---
 DEFAULT_YOLO_INTERVAL  = 1
@@ -475,43 +469,7 @@ def get_better_steer(depth_uint8):
     direction = max(-90, min(90, direction))  # clamp to [-90, 90]
     #print(f"Direction: {direction:.1f} degrees Forward Prob: {forward_prob:.1f}")
     return direction
-# function for non-blocking audio playback using sounddevice's callback mechanism
-def audio_callback(outdata, frames, time_info, status):
-    """Background thread that reads the audio_state and generates the sound."""
-    #global phase
-    global audio_location
-    if status:
-        print(status)
 
-    # Read the current values from our shared dictionary
-    #f_left = audio_state["left_freq"]
-    #f_right = audio_state["right_freq"]
-    v_left = audio_state["left_vol"]
-    v_right = audio_state["right_vol"]
-
-    # Create the time array for this chunk
-    t = (np.arange(frames) + audio_location) % len(AUDIO_DATA) #the len(AUDIO_DATA) part makes it loop
-
-
-    #Takes a small "chunk" (hence the name chunk :D) of the audio file
-    chunk = AUDIO_DATA[t]
-
-    #convert stereo -> mono, Stereo being that it plays on multiple audio channels, mono only playing in one channel (I am not audio expert)
-    #If your audio is not stereo, then prob comment it out or something idk.
-    mono = chunk.mean(axis=1) #Axis one basically averages out along the channels
-    # Takes the audio data and multiplies it by a volume factor
-    left_side = mono * v_left
-    right_side = mono * v_right
-
-    # Write to the output channels
-    outdata[:, 0] = left_side
-    outdata[:, 1] = right_side
-
-    # Update the audio location (Basically just phase but renamed, didn't realize that this is basically the same thing :/)
-    audio_location = (audio_location + frames) % len(AUDIO_DATA)
-
-    # Keep the wave continuous
-    #phase += frames
 
 def get_steer_from_objects(boxes, depth_uint8, direction, thresh=0.3, dis_thresh=180, steer_sensitivity=0.000003):
     dir_ection = direction
@@ -579,7 +537,7 @@ def combine_steer(obstacle_dir, door_dir, door_confidence, center_blocked):
 
 
 
-def navigate():
+def navigate(audio):
     """
     Main navigation loop for obstacle avoidance and door detection.
     Captures video, runs depth estimation and object detection at specified intervals, and applies the steering algorithm to decide on a direction.
@@ -641,242 +599,234 @@ def navigate():
     track_objects = []
     time.sleep(5) # give time for vo to start up and send the first trajectory
     #yoloe.set_classes(["door", "doorway", "open floor"])
-    while True:
-        ret, frame = cap.read()
-        obj_box_context = None #Establish this for use in the yolo section
 
-
-
-        if not ret:  # end of video file or camera error
-            print("Error: Could not read frame from video source.")
-            exit_reason = "stream_ended"
-            break
-
-        # Resize the depth frame
-        frame = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT))
-        h, w  = frame.shape[:2]
-        save_frame = frame.copy() #Copies it for the original frame
-        md = dict(shape=frame.shape, dtype=str(frame.dtype))
-        encoded, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 100])
-
-        if encoded:
-            socks = dict(poller_send.poll(BUFFER_TIME))
-            if sender in socks and socks[sender] == zmq.POLLOUT:
-                # Socket is ready; send without blocking
-                sender.send(buffer.tobytes())
-        #Check for feedback
-        socks = dict(poller_recv.poll(timeout=0.1))
-        if socks.get(receiver): #Probably working
-            feedback_msg = receiver.recv()
-
-            data = json.loads(feedback_msg.decode('utf-8'))
-
-            heading_degrees = data['vo'][0]
-            #print(heading_degrees)
-            loop_closure_detected = data['vo'][1]
-
-            new_traj_point = data['trajectory'][-1:]  # Get the last point in the trajectory
-            #print("New trajectory point received:", new_traj_point)
-            new_point = (float(np.array(new_traj_point[0])[0,0]), float(np.array(new_traj_point[0])[2,0]))  # Convert to (x, z) tuple
-            old_point = (float(np.array(trajectory_raw[-1])[0,0]), float(np.array(trajectory_raw[-1])[2,0])) if trajectory_raw else (0,0)
-            if len(trajectory_raw) < 10 or math.dist(new_point, old_point) > 3:  # Only add if it's the first point or sufficiently far from the last
-                trajectory_raw.append(new_traj_point[0])  # Add the new point to the trajectory
-
-            #Data from vo processing
-            trajectory = [(float(p[0, 0]), float(p[2, 0])) for p in np.array(trajectory_raw, dtype=np.float32)] #Get the data, convert it, then store as a list of (x, z) tuples
-            #print(trajectory[-1)
-
-
-            t_angle = traj_helper.find_best_traj_angle(trajectory, heading_degrees, prev_angle = t_angle) #Target angle to move
-            #print(t_angle)
-            traj_canvas = draw_trajectory_canvas(np.array(trajectory_raw, dtype=np.float32), heading_degrees, t_angle)
-
-        # --- Depth estimation ---
-        if frame_num % args.depth_interval == 0:
-            # Disable Depth Anything inference
-
-            #depth_map = get_tflite_depth(frame)  # run TFLITE depth estimation
-            depth_map, depth_metric = get_yolo_depth(frame) #run yolo depth estimation
-            depth_uint8 = depth_map.astype(np.uint8)
-
-            direction = get_better_steer(depth_uint8)
-
-            # Index into LUT for fast colormap application
-            depth_color = LUT[depth_uint8]
-
-            # Resize depth frame for side-by-side display
-            depth_color = cv2.resize(depth_color, (w, h))
-
-        
-        labels_door = []
-        # --- Door detection ---
-        if act.get_action_state() != "in_progress":
-            if frame_num % args.yolo_door_interval == 0:
-                yoloe.set_classes(["door", "doorway", "door frame", "open door"])
-                results = yoloe.track(frame, verbose=False)
-                obj_box_context_door = [result['bbox'] for result in results] #For the llm
-
-                if not llm.is_busy() and (just_started or not start_llm):
-                    
-                    track_objects = [(result['class_id'], result['track_id'], result['bbox']) for result in results] #For tracking purposes
-
-        
-            
-            
-
-            # --- Draw Frame ---
-            for result in results:
-                label           = result['class_name']
-                labels_door.append(label)
-                x1, y1, x2, y2 = map(int, result['bbox'])  # bounding box coordinates
-                cv2.rectangle(frame, (x1, y1), (x2, y2), BOX_COLOR_DOOR, 2)  # draw box
-                cv2.putText(frame, label, (x1, y1 - 5),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, BOX_COLOR_DOOR, 1)  # draw label
-
-
-
-        #disable yolo26 for now
-        """
-        # -- Object Detection using yolo26 for desk and chair avoidance. --
-        labels_object = []
-        if frame_num % args.yolo_default_interval == 0:
-            results26 = yolo26(frame, verbose=False)
-            boxes26   = results26[0].boxes
-            obj_box_context_26 = boxes26.xyxy.cpu().round().int().tolist() #First, turn all the elements to integers, then convert to list, as it is originally a tensor; therefore, it is easier to work with in my opinion.
-        # --- Draw Frame ---
-        for i, box in enumerate(boxes26):
-            label           = yolo26.names[int(box.cls[0])]
-            labels_object.append(label)
-            x1, y1, x2, y2 = map(int, box.xyxy[0])  # bounding box coordinates
-            color           = BOX_COLOR_OTHER
-            conf26 = box.conf.item()
-            if conf26 > OTHER_CONFIDENCE_THRESHOLD:
-                cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)  # draw box
-                cv2.putText(frame, label, (x1, y1 - 5),cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)  # draw label
-
-        """
-
-        # get steer with obect detection
-        #direction = get_steer_from_objects(boxes26, depth_uint8, direction)
-        labels_door = labels_door
-        obj_box_context_door = obj_box_context_door
-
-        just_started = False
-        if act.recall():
-            print("Recalling LLM")
-            start_llm = True
-        if act.get_action_state() != "in_progress" and start_llm:
-
-
-
-            #LLM Reciever
-            dummy_response = {'action': 'straight', 'search': [], 'reasoning': ''}
-            llm_response = llm_processor.get_result() #Gets the latest LLM result, not necessarily new from the last frame. Format is described in the prompt
-            if llm_response is not None:
-                if llm_response != old_llm_response: #Check if it is the same response as before
-                    old_llm_response = llm_response
-                    start_llm = False
-                    act.update_action(dummy_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=track_objects) #Updates the action state based on the LLM response
-                else:
-                    print("LLM response is the same as the previous one.")
-                
-            #LLM Handler
-            #Should only be able to handle objects
-            if not llm.is_busy() and start_llm:
-                resized_frame, obj_box_context = llm_processor.preprocess(save_frame, obj_box_context_door) #Rescale the frame for the LLM
-                llm_context = llm_processor.make_context(args.goal, resized_frame, obj_box_context,labels_door) #Formats the context for the LLM so that the LLM can add it to the end of the prompt
-                accepted = llm_processor.process_frame(resized_frame, context=llm_context) #Send the frame to the LLM, if the LLM can query, it will
-            if llm.is_busy():# wait for the LLM to finish processing to get result
-                audio_state["left_vol"] = 0.0
-                audio_state["right_vol"] = 0.0
-            
-            
-
-        if act.get_action_state() == "in_progress":
-            start_llm = False
-            modified_frame, combined_direction = act.get_update_dir(frame.copy(), heading_degrees, trajectory, direction)
-            frame = modified_frame
-
-        #smoothen direction with moving average
-        direction_history[:-1] = direction_history[1:]
-        direction_history[-1] = direction if combined_direction == 0 else combined_direction
-        directionArray = direction_history * direction_smoothen
-        smooth_direction = np.sum(directionArray)
-        ### Direction should be finalized at this point
-        SOUND_DIR_SENSITIVITY = 1.5 # sensitivity of the direction of sound->higher the number, small direction change is louder
-
-        upper_mag = math.sqrt((abs(smooth_direction)+90)/180)   # scale volume by how strong the turn is relative to the polar opposite side. It ranges from 0 to 1.
-        lower_mag = 1 - upper_mag   # scale volume by how strong the turn is relative to the our polar. It ranges from 0 to 1.
-        
-        audio_state["left_vol"] = lower_mag if smooth_direction >= 0 else upper_mag
-        audio_state["right_vol"] = upper_mag if smooth_direction >= 0 else lower_mag
-
-
-
-
-        ##################### Draw Arrows
-        start_point = (w//2, h//2)
-
-        end_point = (int(math.sin(math.radians(smooth_direction)) * 200 + start_point[0]), int(-math.cos(math.radians(smooth_direction)) * 200 + start_point[1]))
-        cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
-
-        end_point = (int(math.sin(math.radians(combined_direction)) * 100 + start_point[0]), int(-math.cos(math.radians(combined_direction)) * 100 + start_point[1]))
-        cv2.arrowedLine(frame, start_point, end_point, (255, 0, 0), 2)  # draws blue arrow for FINAL direction
-
-        #nav.draw(frame)
-    
-        # display camera frame and depth side by side
-        out = np.hstack([frame, depth_color,save_frame]) if depth_color is not None else frame
-        cv2.imshow('navigator', out)
-        if traj_canvas is not None:
-            cv2.imshow('trajectory', traj_canvas)
-
-
-
-        # Exit on 'q' key press
-        key = cv2.waitKey(1) & 0xFF
-        if key == ord('q'):
-            break
-        elif key == ord('g'):
-            voice.listen_async()     # push-to-talk; saying "stop" cancels the goal
-        elif key == ord('s'):
-            start_llm = True
-            just_started = True
-            act.reset()
-
-        # Increment frame counter
-        frame_num += 1
-
-    # Cleanup
-    llm.stop()
-    speaker.stop()
-    cap.release()
-    if stream is not None:
-        stream.close()
-    cv2.destroyAllWindows()
-
-
-    sub.terminate()  # terminate the ZMQ context
-    sub.wait()
-    print("ZMQ process terminated.")
-    sender.setsockopt(zmq.LINGER, 0)
-    sender.close()
-    receiver.close()
-
-    return {"frames_processed": frame_num, "exit_reason": exit_reason}
-
-def _open_audio_stream():
-    """Start the non-blocking cue stream, or return None if audio is unavailable.
-
-    Sound is a comfort cue here; vision and speech still work without it, so an
-    audio failure must never be fatal.
-    """
+    audio.start()# start playing audio call back
     try:
-        import sounddevice as sd
-        return sd.OutputStream(channels=2, callback=audio_callback, samplerate=sample_rate)
-    except Exception as e:
-        print(f"[audio] cue stream unavailable, continuing without it: {e}")
-        return None
+        while True:
+            ret, frame = cap.read()
+            obj_box_context = None #Establish this for use in the yolo section
+
+
+
+            if not ret:  # end of video file or camera error
+                print("Error: Could not read frame from video source.")
+                exit_reason = "stream_ended"
+                break
+
+            # Resize the depth frame
+            frame = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT))
+            h, w  = frame.shape[:2]
+            save_frame = frame.copy() #Copies it for the original frame
+            md = dict(shape=frame.shape, dtype=str(frame.dtype))
+            encoded, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 100])
+
+            if encoded:
+                socks = dict(poller_send.poll(BUFFER_TIME))
+                if sender in socks and socks[sender] == zmq.POLLOUT:
+                    # Socket is ready; send without blocking
+                    sender.send(buffer.tobytes())
+            #Check for feedback
+            socks = dict(poller_recv.poll(timeout=0.1))
+            if socks.get(receiver): #Probably working
+                feedback_msg = receiver.recv()
+
+                data = json.loads(feedback_msg.decode('utf-8'))
+
+                heading_degrees = data['vo'][0]
+                #print(heading_degrees)
+                loop_closure_detected = data['vo'][1]
+
+                new_traj_point = data['trajectory'][-1:]  # Get the last point in the trajectory
+                #print("New trajectory point received:", new_traj_point)
+                new_point = (float(np.array(new_traj_point[0])[0,0]), float(np.array(new_traj_point[0])[2,0]))  # Convert to (x, z) tuple
+                old_point = (float(np.array(trajectory_raw[-1])[0,0]), float(np.array(trajectory_raw[-1])[2,0])) if trajectory_raw else (0,0)
+                if len(trajectory_raw) < 10 or math.dist(new_point, old_point) > 3:  # Only add if it's the first point or sufficiently far from the last
+                    trajectory_raw.append(new_traj_point[0])  # Add the new point to the trajectory
+
+                #Data from vo processing
+                trajectory = [(float(p[0, 0]), float(p[2, 0])) for p in np.array(trajectory_raw, dtype=np.float32)] #Get the data, convert it, then store as a list of (x, z) tuples
+                #print(trajectory[-1)
+
+
+                t_angle = traj_helper.find_best_traj_angle(trajectory, heading_degrees, prev_angle = t_angle) #Target angle to move
+                #print(t_angle)
+                traj_canvas = draw_trajectory_canvas(np.array(trajectory_raw, dtype=np.float32), heading_degrees, t_angle)
+
+            # --- Depth estimation ---
+            if frame_num % args.depth_interval == 0:
+                # Disable Depth Anything inference
+
+                depth_map = get_tflite_depth(frame)  # run TFLITE depth estimation
+                #depth_map, depth_metric = get_yolo_depth(frame) #run yolo depth estimation
+                depth_uint8 = depth_map.astype(np.uint8)
+
+                direction = get_better_steer(depth_uint8)
+
+                # Index into LUT for fast colormap application
+                depth_color = LUT[depth_uint8]
+
+                # Resize depth frame for side-by-side display
+                depth_color = cv2.resize(depth_color, (w, h))
+
+            
+            labels_door = []
+            # --- Door detection ---
+            if act.get_action_state() != "in_progress":
+                if frame_num % args.yolo_door_interval == 0:
+                    yoloe.set_classes(["door", "doorway", "door frame", "open door"])
+                    results = yoloe.track(frame, verbose=False)
+                    obj_box_context_door = [result['bbox'] for result in results] #For the llm
+
+                    if not llm.is_busy() and (just_started or not start_llm):
+                        
+                        track_objects = [(result['class_id'], result['track_id'], result['bbox']) for result in results] #For tracking purposes
+
+            
+                
+                
+
+                # --- Draw Frame ---
+                for result in results:
+                    label           = result['class_name']
+                    labels_door.append(label)
+                    x1, y1, x2, y2 = map(int, result['bbox'])  # bounding box coordinates
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), BOX_COLOR_DOOR, 2)  # draw box
+                    cv2.putText(frame, label, (x1, y1 - 5),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, BOX_COLOR_DOOR, 1)  # draw label
+
+
+
+            #disable yolo26 for now
+            """
+            # -- Object Detection using yolo26 for desk and chair avoidance. --
+            labels_object = []
+            if frame_num % args.yolo_default_interval == 0:
+                results26 = yolo26(frame, verbose=False)
+                boxes26   = results26[0].boxes
+                obj_box_context_26 = boxes26.xyxy.cpu().round().int().tolist() #First, turn all the elements to integers, then convert to list, as it is originally a tensor; therefore, it is easier to work with in my opinion.
+            # --- Draw Frame ---
+            for i, box in enumerate(boxes26):
+                label           = yolo26.names[int(box.cls[0])]
+                labels_object.append(label)
+                x1, y1, x2, y2 = map(int, box.xyxy[0])  # bounding box coordinates
+                color           = BOX_COLOR_OTHER
+                conf26 = box.conf.item()
+                if conf26 > OTHER_CONFIDENCE_THRESHOLD:
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)  # draw box
+                    cv2.putText(frame, label, (x1, y1 - 5),cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)  # draw label
+
+            """
+
+            # get steer with obect detection
+            #direction = get_steer_from_objects(boxes26, depth_uint8, direction)
+            labels_door = labels_door
+            obj_box_context_door = obj_box_context_door
+
+            just_started = False
+            if act.recall():
+                print("Recalling LLM")
+                start_llm = True
+            if act.get_action_state() != "in_progress" and start_llm:
+
+
+
+                #LLM Reciever
+                dummy_response = {'action': 'straight', 'search': [], 'reasoning': ''}
+                llm_response = llm_processor.get_result() #Gets the latest LLM result, not necessarily new from the last frame. Format is described in the prompt
+                if llm_response is not None:
+                    if llm_response != old_llm_response: #Check if it is the same response as before
+                        old_llm_response = llm_response
+                        start_llm = False
+                        act.update_action(dummy_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=track_objects) #Updates the action state based on the LLM response
+                    else:
+                        print("LLM response is the same as the previous one.")
+                    
+                #LLM Handler
+                #Should only be able to handle objects
+                if not llm.is_busy() and start_llm:
+                    resized_frame, obj_box_context = llm_processor.preprocess(save_frame, obj_box_context_door) #Rescale the frame for the LLM
+                    llm_context = llm_processor.make_context(args.goal, resized_frame, obj_box_context,labels_door) #Formats the context for the LLM so that the LLM can add it to the end of the prompt
+                    accepted = llm_processor.process_frame(resized_frame, context=llm_context) #Send the frame to the LLM, if the LLM can query, it will
+                if llm.is_busy():# wait for the LLM to finish processing to get result
+                    audio.set_volume(0.0)
+                
+                
+
+            if act.get_action_state() == "in_progress":
+                audio.set_volume(1.0)
+                start_llm = False
+                modified_frame, combined_direction = act.get_update_dir(frame.copy(), heading_degrees, trajectory, direction)
+                frame = modified_frame
+
+            #smoothen direction with moving average
+            direction_history[:-1] = direction_history[1:]
+            direction_history[-1] = direction if combined_direction == 0 else combined_direction
+            directionArray = direction_history * direction_smoothen
+            smooth_direction = np.sum(directionArray)
+            ### Direction should be finalized at this point
+            SOUND_DIR_SENSITIVITY = 1.5 # sensitivity of the direction of sound->higher the number, small direction change is louder
+
+            upper_mag = math.sqrt((abs(smooth_direction)+90)/180)   # scale volume by how strong the turn is relative to the polar opposite side. It ranges from 0 to 1.
+            lower_mag = 1 - upper_mag   # scale volume by how strong the turn is relative to the our polar. It ranges from 0 to 1.
+            
+            audio.set_angle(smooth_direction/abs(smooth_direction)*upper_mag*90)
+
+
+
+
+            ##################### Draw Arrows
+            start_point = (w//2, h//2)
+
+            end_point = (int(math.sin(math.radians(smooth_direction)) * 200 + start_point[0]), int(-math.cos(math.radians(smooth_direction)) * 200 + start_point[1]))
+            cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
+
+            end_point = (int(math.sin(math.radians(combined_direction)) * 100 + start_point[0]), int(-math.cos(math.radians(combined_direction)) * 100 + start_point[1]))
+            cv2.arrowedLine(frame, start_point, end_point, (255, 0, 0), 2)  # draws blue arrow for FINAL direction
+
+            #nav.draw(frame)
+        
+            # display camera frame and depth side by side
+            out = np.hstack([frame, depth_color,save_frame]) if depth_color is not None else frame
+            cv2.imshow('navigator', out)
+            if traj_canvas is not None:
+                cv2.imshow('trajectory', traj_canvas)
+
+
+
+            # Exit on 'q' key press
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord('q'):
+                break
+            elif key == ord('g'):
+                voice.listen_async()     # push-to-talk; saying "stop" cancels the goal
+            elif key == ord('s'):
+                start_llm = True
+                just_started = True
+                act.reset()
+
+            # Increment frame counter
+            frame_num += 1
+    except Exception:
+        traceback.print_exc()
+
+    finally:
+        # Cleanup
+        llm.stop()
+        speaker.stop()
+        cap.release()
+        cv2.destroyAllWindows()
+
+
+        sub.terminate()  # terminate the ZMQ context
+        sub.wait()
+        print("ZMQ process terminated.")
+        sender.setsockopt(zmq.LINGER, 0)
+        sender.close()
+        receiver.close()
+
+        audio.stop()
+
+        return {"frames_processed": frame_num, "exit_reason": exit_reason}
 
 
 def draw_trajectory_canvas(trajectory, current_angle, best_angle, distance = 30, canvas_size=600, world_scale=1.0):
@@ -919,10 +869,8 @@ def draw_trajectory_canvas(trajectory, current_angle, best_angle, distance = 30,
 # calling the function
 if __name__ == "__main__":
     #starts callback audio stream for non-blocking sound playback
-    stream = _open_audio_stream()
-    if stream is not None:
-        with stream:
-            navigate()
-    else:
-        navigate()
+    mono_clip = load_mono_audio(AUDIO_PATH, SAMPLE_RATE)
+    spatial_audio = SpatialPanner(mono_clip)
+
+    navigate(spatial_audio)
 
