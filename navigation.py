@@ -105,7 +105,7 @@ GOAL_PROMPT = (
 # --- Models ---
 YOLO_MODEL_PATH    = "YoloModels/DoorFrameModel26.pt" # Using the door frame model so we can try and help navigate Users to the door.
 YOLOV26_MODEL_PATH = "YoloModels/Yolo26n.pt" # Using the door frame model so we can try and help navigate Users to the door.
-YOLOE_MODEL_PATH = "YoloModels/yoloe-26n-seg.pt"
+YOLOE_MODEL_PATH = "YoloModels/yoloe-26s-seg.pt"
 DEPTH_MODEL_PATH   = "depthmodels/depth_anything_v2_vits.pth"
 TFLITE_PATH = "depthAnythingModelFaster/midasDepth.tflite"
 YOLO_DEPTH_PATH = "YoloModels/yolo26n-depth.pt"
@@ -167,7 +167,7 @@ COMBINED_STEER_COLOR = (0, 255, 255)  # yellow
 
 #Params for the better_steer function
 STEER_SENSITIVITY_DOOR = 0.5 # how strongly the direction responds to left-right differences when steering toward a door
-STEER_SENSITIVITY = 0.2  #  how strongly the direction responds to left-right differences
+STEER_SENSITIVITY = 0.4  #  how strongly the direction responds to left-right differences
 BLOCKED_SENSITIVITY = 0.7 # how much the direction should be adjusted when the center is blocked
 BLOCKED_THRESHOLD = 150   # above this center value, consider the forward path blocked and move away
 #Params for avoiding large objects
@@ -673,17 +673,11 @@ def navigate(audio):
             # --- Door detection ---
             if act.get_action_state() != "in_progress":
                 if frame_num % args.yolo_door_interval == 0:
-                    yoloe.set_classes(["door", "doorway", "door frame", "open door"])
+                    yoloe.set_classes(["door", "doorway", "door frame", "open door", "open doorway", "portal"])
                     results = yoloe.track(frame, verbose=False)
                     obj_box_context_door = [result['bbox'] for result in results] #For the llm
-
-                    if not llm.is_busy() and (just_started or not start_llm):
                         
-                        track_objects = [(result['class_id'], result['track_id'], result['bbox']) for result in results] #For tracking purposes
-
-            
-                
-                
+                    track_objects = [(result['class_id'], result['track_id'], result['bbox']) for result in results] #For tracking purposes
 
                 # --- Draw Frame ---
                 for result in results:
@@ -691,7 +685,7 @@ def navigate(audio):
                     labels_door.append(label)
                     x1, y1, x2, y2 = map(int, result['bbox'])  # bounding box coordinates
                     cv2.rectangle(frame, (x1, y1), (x2, y2), BOX_COLOR_DOOR, 2)  # draw box
-                    cv2.putText(frame, label, (x1, y1 - 5),
+                    cv2.putText(frame, f"{label} {result['track_id']}", (x1, y1 - 5),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, BOX_COLOR_DOOR, 1)  # draw label
 
 
@@ -724,6 +718,8 @@ def navigate(audio):
 
             just_started = False
             if act.recall():
+                org_track_object = track_objects
+                print(org_track_object)
                 print("Recalling LLM")
                 start_llm = True
             if act.get_action_state() != "in_progress" and start_llm:
@@ -731,13 +727,15 @@ def navigate(audio):
 
 
                 #LLM Reciever
-                dummy_response = {'action': 'straight', 'search': [], 'reasoning': ''}
+                #org_bbox = org_track_object[0][2]
+                #dummy_response = {'action': 'target', 'bbox': llm_processor.xyxy_rescale(org_bbox[0],org_bbox[1],org_bbox[2],org_bbox[3], 512/640), 'reasoning': ''}
+                dummy_response = {'action': 'straight', 'search': [], 'reasoning':''}
                 llm_response = llm_processor.get_result() #Gets the latest LLM result, not necessarily new from the last frame. Format is described in the prompt
                 if llm_response is not None:
                     if llm_response != old_llm_response: #Check if it is the same response as before
                         old_llm_response = llm_response
                         start_llm = False
-                        act.update_action(dummy_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=track_objects) #Updates the action state based on the LLM response
+                        act.update_action(dummy_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=(org_track_object, track_objects)) #Updates the action state based on the LLM response
                     else:
                         print("LLM response is the same as the previous one.")
                     
@@ -753,7 +751,6 @@ def navigate(audio):
                 
 
             if act.get_action_state() == "in_progress":
-                audio.set_volume(1.0)
                 start_llm = False
                 modified_frame, combined_direction = act.get_update_dir(frame.copy(), heading_degrees, trajectory, direction)
                 frame = modified_frame
@@ -770,7 +767,11 @@ def navigate(audio):
             lower_mag = 1 - upper_mag   # scale volume by how strong the turn is relative to the our polar. It ranges from 0 to 1.
             
             audio.set_angle(smooth_direction/abs(smooth_direction)*upper_mag*90)
-
+            #audio.set_angle(smooth_direction)
+            if llm.is_busy():
+                audio.set_volume(0.0)
+            else:
+                audio.set_volume(max((90-abs(smooth_direction))/90, 0.2))
 
 
 

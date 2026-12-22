@@ -144,7 +144,7 @@ if __name__ == "__main__":
             angle = 90.0 * np.sin(2.0 * np.pi * elapsed / duration)
             vol = 0.5 + 0.5 * np.cos(2.0 * np.pi * elapsed / (duration * 2.0))
             panner.set_angle(angle)
-            panner.set_volume(vol)
+            panner.set_volume(max((90-abs(angle))/90, 0.2))
             time.sleep(0.02)
     except KeyboardInterrupt:
         pass

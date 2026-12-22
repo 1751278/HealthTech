@@ -51,8 +51,7 @@ class Action:
         thread.start()
 
     #Any time LLM calls for a new action call this function
-    def update_action(self, llm_dict, heading_degrees, frame, max_size, resize_func, yoloE, track_objects = []):
-        
+    def update_action(self, llm_dict, heading_degrees, frame, max_size, resize_func, yoloE, track_objects = ()):
         self.llm_dict = llm_dict
         self.action_type = llm_dict["action"]
         self.starting_heading_degrees = heading_degrees
@@ -69,12 +68,18 @@ class Action:
         if self.action_type == "target":
             self.yoloE = yoloE
             self.yoloE.set_classes(["door", "doorway", "open floor"])
+            results = self.get_yolo_results(self.yoloE.track(frame, verbose=False), (frame.shape[0], frame.shape[1]))
+            current_boxes = [(result['class_id'], result['track_id'], result['bbox']) for result in results]
+
             self.speak_non_blocking("SoundAssets/go_to_target.mp3")
             if track_objects == []:
                 print("Error: No track objects provided in action.py., tracked_objects: ", track_objects)
                 self.reset()
                 return
-            self.track_id = self.lookup_id_by_bbox(track_objects)
+            self.track_id_old = self.lookup_id_by_bbox(self.llm_dict["bbox"], track_objects[0], self.scale_back)#only scales the llm bbox
+            curr_box = next((item for item in track_objects[1] if item[1] == self.track_id_old[2]), None)# get the box that matches with orignal box
+            self.track_id = self.lookup_id_by_bbox(curr_box[2], current_boxes, 1.0)#get new id of box 
+
             if self.track_id == None:
                 check_bbox = self.llm_dict["bbox"]
 
@@ -101,14 +106,14 @@ class Action:
                 self.start_time = None  # Reset the timer for future actions
         return turn_error
     
-    def lookup_id_by_bbox(self, tracked_objects):
+    def lookup_id_by_bbox(self, check_bbox, tracked_objects, scale):
         for class_id, track_id, bbox in tracked_objects:
-            check_bbox = self.llm_dict["bbox"]
-            check_bbox = self.resize_func(check_bbox[0], check_bbox[1], check_bbox[2], check_bbox[3], self.scale_back)
+            check_bbox = check_bbox
+            check_bbox = self.resize_func(check_bbox[0], check_bbox[1], check_bbox[2], check_bbox[3], scale)
             # compare the resized bounding box with the tracked object's bounding box but within a little tolerance
             tolerance = 25  # Define a small tolerance for comparison
             if all(abs(bbox[i] - check_bbox[i]) <= tolerance for i in range(4)):
-                return (class_id, track_id) #If they match, return the ids needed for tracking
+                return (bbox, class_id, track_id) #If they match, return the ids needed for tracking
         return None
     
     def track(self, frame, confidence_thresh=0.6):
@@ -125,13 +130,13 @@ class Action:
 
             elif detection['confidence'] > confidence_thresh:
 
-                if self.track_id == (detection['class_id'],detection['track_id']): #If this is the object we are tracking, store it for calculations
+                if self.track_id[2] == detection['track_id']: #If this is the object we are tracking, store it for calculations
                     self.lost = 0 # Reset the lost counter when the object is found
                     found_object = True
                     detections = (detection['class_name'], detection['bbox'])
-                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'], color1=(0, 255, 0)) #Distinguish it
+                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], f"{detection['class_name']} {detection['track_id']}", color1=(0, 255, 0)) #Distinguish it
                 else: #Everything else is ignored, but displayed
-                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'])
+                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], f"{detection['class_name']} {detection['track_id']}")
 
                 if detections:
                     self.detected[1]+=1#add to total detection count
@@ -139,7 +144,7 @@ class Action:
                     self.detected = [False, 0]
         if not found_object:
             self.lost += 1
-            if self.lost > 10: # If the object has been lost for more than 10 frames, reset the search
+            if self.lost > 30: # If the object has been lost for more than 30 frames, reset the search
                 self.reset()
                 return 0 # Return a default value when the object is lost for too long
         
@@ -178,9 +183,9 @@ class Action:
                     self.lost = 0 # Reset the lost counter when the object is found
                     found_object = True
                     detections = (detection['class_name'], detection['bbox'])
-                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'], color1=(0, 255, 0)) #Distinguish it
+                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'],f"{detection['class_name']} {detection['track_id']}", color1=(0, 255, 0)) #Distinguish it
                 else: #Everything else is ignored, but displayed
-                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], detection['class_name'])
+                    self.modified_frame = self.apply_bbox(self.modified_frame, detection['bbox'], f"{detection['class_name']} {detection['track_id']}")
 
                 if detections:
                     self.detected[1]+=1#add to total detection count
