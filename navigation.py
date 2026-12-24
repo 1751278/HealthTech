@@ -777,7 +777,8 @@ def navigate(audio):
             else:
                 audio.set_volume(max((90-abs(smooth_direction))/90, 0.2))
 
-
+            #send out values for the robot when applicable
+            yield combined_direction
 
             ##################### Draw Arrows
             start_point = (w//2, h//2)
@@ -879,5 +880,6 @@ if __name__ == "__main__":
     mono_clip = load_mono_audio(AUDIO_PATH, SAMPLE_RATE)
     spatial_audio = SpatialPanner(mono_clip)
 
-    navigate(spatial_audio)
+    for direction in navigate(spatial_audio):
+        pass
 
