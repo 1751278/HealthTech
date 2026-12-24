@@ -4,7 +4,7 @@ import numpy as np
 import sounddevice as sd
 import soundfile as sf
 
-SAMPLE_RATE = 48000
+SAMPLE_RATE = 44100
 BLOCK_SIZE = 256
 MAX_ITD_SAMPLES = max(2, int(0.00065 * SAMPLE_RATE))  # ~0.65 ms max ear-to-ear delay
 
@@ -131,7 +131,7 @@ class SpatialPanner:
 
 
 if __name__ == "__main__":
-    audio_path = "SoundAssets/jazz.mp3"  # Replace with your 44100 Hz WAV/FLAC/OGG file path
+    audio_path = "SoundAssets/440.mp3"  # Replace with your 44100 Hz WAV/FLAC/OGG file path
     mono_clip = load_mono_audio(audio_path, SAMPLE_RATE)
 
     panner = SpatialPanner(mono_clip, volume=0.8)

@@ -755,20 +755,24 @@ def navigate(audio):
                 modified_frame, combined_direction = act.get_update_dir(frame.copy(), heading_degrees, trajectory, direction)
                 frame = modified_frame
 
-            #smoothen direction with moving average
-            direction_history[:-1] = direction_history[1:]
-            direction_history[-1] = direction if combined_direction == 0 else combined_direction
-            directionArray = direction_history * direction_smoothen
-            smooth_direction = np.sum(directionArray)
-            ### Direction should be finalized at this point
-            SOUND_DIR_SENSITIVITY = 1.5 # sensitivity of the direction of sound->higher the number, small direction change is louder
+            if combined_direction is not None:
+                #smoothen direction with moving average
+                direction_history[:-1] = direction_history[1:]
+                direction_history[-1] = combined_direction
+                directionArray = direction_history * direction_smoothen
+                smooth_direction = np.sum(directionArray)
+                ### Direction should be finalized at this point
+                SOUND_DIR_SENSITIVITY = 1.5 # sensitivity of the direction of sound->higher the number, small direction change is louder
 
-            upper_mag = math.sqrt((abs(smooth_direction)+90)/180)   # scale volume by how strong the turn is relative to the polar opposite side. It ranges from 0 to 1.
-            lower_mag = 1 - upper_mag   # scale volume by how strong the turn is relative to the our polar. It ranges from 0 to 1.
-            
-            audio.set_angle(smooth_direction/abs(smooth_direction)*upper_mag*90)
-            #audio.set_angle(smooth_direction)
-            if llm.is_busy():
+                upper_mag = math.sqrt((abs(smooth_direction)+90)/180)   # scale volume by how strong the turn is relative to the polar opposite side. It ranges from 0 to 1.
+                lower_mag = 1 - upper_mag   # scale volume by how strong the turn is relative to the our polar. It ranges from 0 to 1.
+
+                if abs(smooth_direction) > 1.0:
+                    audio.set_angle(smooth_direction/abs(smooth_direction)*upper_mag*90)
+                else:
+                    audio.set_angle(smooth_direction)
+
+            if llm.is_busy() or combined_direction is None:
                 audio.set_volume(0.0)
             else:
                 audio.set_volume(max((90-abs(smooth_direction))/90, 0.2))
@@ -781,6 +785,8 @@ def navigate(audio):
             end_point = (int(math.sin(math.radians(smooth_direction)) * 200 + start_point[0]), int(-math.cos(math.radians(smooth_direction)) * 200 + start_point[1]))
             cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
 
+            if combined_direction is None:
+                combined_direction = 0.0
             end_point = (int(math.sin(math.radians(combined_direction)) * 100 + start_point[0]), int(-math.cos(math.radians(combined_direction)) * 100 + start_point[1]))
             cv2.arrowedLine(frame, start_point, end_point, (255, 0, 0), 2)  # draws blue arrow for FINAL direction
 

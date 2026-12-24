@@ -21,6 +21,7 @@ class Action:
         self.bounding_box = None
         self.is_tracking = False
         self.track_id = None #Tuple (class_id, track_id)
+        self.stop = False
 
         #search
         self.search_objects = None
@@ -29,7 +30,7 @@ class Action:
         self.detected = [False, 0] #(is something detected, class, num frames detected)
         self.search_id = None #(<class_id>, <track_id>), stores this to track this specific object during search
         self.lost = 0 # Number of frames since the object was last detected
-        self.search_turning = [False, 0] #first value is whether to turn to search and second number is number of frames since turn begin
+        self.search_turning = [False, 0, None] #first value is whether to turn to search and second number is number of frames since turn begin third is direction to turn
         self.traj_angle = 0
         self.seg_angle = 0
 
@@ -116,13 +117,14 @@ class Action:
                 return (bbox, class_id, track_id) #If they match, return the ids needed for tracking
         return None
     
-    def track(self, frame, confidence_thresh=0.6):
+    def track(self, frame, depth_direction, confidence_thresh=0.6, steer_sensitivity=0.8):
         self.modified_frame = frame.copy()
         #track object and go to object based on bounding box
         results = self.get_yolo_results(self.yoloE.track(frame, verbose=False), (frame.shape[0], frame.shape[1]))
         detections = ()
         
         found_object = False #Have we found the object we are searching for
+        self.floor_seg = None
         for detection in results:
             if detection['class_name'] == "open floor" and detection['confidence'] > confidence_thresh-0.2:
                 self.floor_seg = detection['mask']
@@ -150,14 +152,33 @@ class Action:
         
         if detections:
             bbox = detections[1]
-
             bbox_center = (int((bbox[0] + bbox[2]) / 2), int((bbox[1] + bbox[3]) / 2))
             frame_center = (frame.shape[1] // 2, frame.shape[0] // 2)
-            direction_error = bbox_center[0] - frame_center[0]
+            direction_error = (bbox_center[0] - frame_center[0]) * steer_sensitivity
+            #when there is still distance between the object and you go foward and towards object
+            if self.floor_seg is not None:
+                self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, direction_error, depth_direction, prev_angle = self.seg_angle, min_ray_length=150, clearance_width=100)
+                if self.seg_angle:# make sure the seg angle and direction error match
+                    self.stop = False
+                    self.start_time = None
+                    return direction_error
+            #when no floor is detected just turn towards the object
+            if self.detected[1] > 10 and (self.seg_angle is None or self.floor_seg is None) and not self.stop:
+                self.speak_non_blocking("SoundAssets/stop_and_turn.mp3")
+                time.sleep(1)
+                self.stop = True
+            # when direction error is within tolerance start the timer to stabalize
+            if self.stop == True and abs(direction_error) < 30:
+                if self.start_time is None:
+                    self.start_time = time.time()  # Start the timer
+                if self.timer(3):  # Wait for 3 seconds to ensure stability
+                    self.reset()
+                    self.start_time = None  # Reset the timer for future actions
+
             return direction_error
 
         print("No object detected")
-        return 0 # Return a default value when no object is detected
+        return None # Return a default value when no object is detected
         
     def search(self, frame, trajectory, depth_direction, confidence_thresh=0.6, detect_num_frame_thresh=10):
         self.modified_frame = frame.copy()
@@ -223,7 +244,12 @@ class Action:
                 pass
                 #self.speak_non_blocking("SoundAssets/turn.mp3")
             self.search_turning[1] += 1
-            return abs(depth_direction)/depth_direction * 90
+            if self.search_turning[2] is None:
+                self.search_turning[2] = abs(depth_direction)/depth_direction * 90
+                return abs(depth_direction)/depth_direction * 90
+            else:
+                return self.search_turning[2]
+            
         else: #find best direction to go in 
             self.traj_angle = traj_helper.find_best_traj_angle(trajectory, self.heading_degrees, prev_angle = self.traj_angle)
             self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, self.traj_angle-(self.heading_degrees-90), depth_direction, prev_angle = self.seg_angle)
@@ -231,7 +257,7 @@ class Action:
                 if self.search_turning[0]==True:
                     pass
                     #self.speak_non_blocking("SoundAssets/now_exploring.mp3")
-                self.search_turing = [False, 0]
+                self.search_turing = [False, 0, None]
                 return self.seg_angle
             else:
                 self.search_turning[0] = True
@@ -239,7 +265,11 @@ class Action:
                     pass
                     #self.speak_non_blocking("SoundAssets/turn.mp3")
                 self.search_turning[1] += 1
-                return abs(depth_direction)/depth_direction * 90# turn in direction of depth direction to find floor
+                if self.search_turning[2] is None:
+                    self.search_turning[2] = abs(depth_direction)/depth_direction * 90
+                    return abs(depth_direction)/depth_direction * 90
+                else:
+                    return self.search_turning[2]
 
     def timer(self, duration):
         #Simple timer function to check if the specified duration has passed
@@ -258,8 +288,11 @@ class Action:
                 turn_angle = self.turn()
                 return frame, max(-90, min(90, turn_angle))
             if self.action_type == "target":
-                direction_error = self.track(frame)
-                return self.modified_frame, max(-90, min(90, direction_error))
+                direction_error = self.track(frame, depth_direction)
+                if direction_error is None:
+                    return self.modified_frame, direction_error
+                else:
+                    return self.modified_frame, max(-90, min(90, direction_error))
             if self.action_type == "straight":
                 best_angle = self.search(frame, trajectory, depth_direction)
                 return self.modified_frame, best_angle
@@ -339,6 +372,7 @@ class Action:
         self.bounding_box = None
         self.is_tracking = False
         self.track_id = None #Tuple (class_id, track_id)
+        self.stop = False
         #search
         self.search_objects = None
         self.yoloE = None 
@@ -347,6 +381,6 @@ class Action:
         self.detected = [False, 0] #(is something detected, class, num frames detected)
         self.search_id = None #(<class_id>, <track_id>), stores this to track this specific object during search
         self.lost = 0
-        self.search_turning = [False, 0] #first value is whether to turn to search and second number is number of frames since turn begin
+        self.search_turning = [False, 0, None] #first value is whether to turn to search and second number is number of frames since turn begin
         self.traj_angle = 0
 

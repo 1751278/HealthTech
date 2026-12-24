@@ -33,6 +33,8 @@ dependencies = [
     "speechrecognition>=3.17.0",
     "opencv-contrib-python>=5.0.0.93",
     "shapely>=2.1.2",
+    "keyboard>=0.13.5",
+    "pyserial>=3.5",
 ]
 [tool.uv]
 exclude-dependencies = [
