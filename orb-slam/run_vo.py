@@ -139,6 +139,7 @@ def main():
 
         np_array = np.frombuffer(frame_bytes, dtype=np.uint8)
         frame = cv2.imdecode(np_array, cv2.IMREAD_COLOR)
+        h,w = frame.shape[:2]
 
         if frame is None:
             break
