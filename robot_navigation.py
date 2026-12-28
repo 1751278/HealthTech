@@ -22,6 +22,14 @@ if __name__ == "__main__":
                 ser.write(("stop" + "\n").encode("utf-8"))
             else:
                 ser.write((str(int(direction)) + "\n").encode("utf-8"))
+
+            ser.reset_input_buffer()
+            raw_data = ser.readline()
+            if raw_data:
+                # Decode bytes into a standard string and strip whitespace
+                text = raw_data.decode('utf-8', errors='ignore').strip()
+                print(f"Received: {text}")
+
     except Exception:
         traceback.print_exc()
     finally:

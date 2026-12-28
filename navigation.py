@@ -242,7 +242,6 @@ DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 cmap   = matplotlib.colormaps.get_cmap(DEPTH_COLORMAP)
 LUT = (cmap(np.arange(256))[:, :3] * 255).astype(np.uint8)[:, ::-1]
 print("loading models...")
-torch.set_num_threads(8)
 yolo = YOLO(YOLO_MODEL_PATH)
 yolo26 = YOLO(YOLOV26_MODEL_PATH)
 yoloe = YOLOE(YOLOE_MODEL_PATH, device=DEVICE)
@@ -592,7 +591,7 @@ def navigate(audio):
     """
     heading_degrees = 0
     vo_loop_closure_detected = False
-    combined_direction = 0
+    combined_direction = None
 
     start_llm = False 
     just_started = False #If start_llm has just been triggered, for one frame only
@@ -782,14 +781,16 @@ def navigate(audio):
 
             ##################### Draw Arrows
             start_point = (w//2, h//2)
-
-            end_point = (int(math.sin(math.radians(smooth_direction)) * 200 + start_point[0]), int(-math.cos(math.radians(smooth_direction)) * 200 + start_point[1]))
-            cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
-
             if combined_direction is None:
-                combined_direction = 0.0
-            end_point = (int(math.sin(math.radians(combined_direction)) * 100 + start_point[0]), int(-math.cos(math.radians(combined_direction)) * 100 + start_point[1]))
-            cv2.arrowedLine(frame, start_point, end_point, (255, 0, 0), 2)  # draws blue arrow for FINAL direction
+                end_point = (int(math.sin(math.radians(0.0)) * 200 + start_point[0]), int(-math.cos(math.radians(0.0)) * 200 + start_point[1]))
+                cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
+                end_point = (int(math.sin(math.radians(0.0)) * 100 + start_point[0]), int(-math.cos(math.radians(0.0)) * 100 + start_point[1]))
+                cv2.arrowedLine(frame, start_point, end_point, (255, 0, 0), 2)  # draws blue arrow for FINAL direction
+            else:
+                end_point = (int(math.sin(math.radians(smooth_direction)) * 200 + start_point[0]), int(-math.cos(math.radians(smooth_direction)) * 200 + start_point[1]))
+                cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
+                end_point = (int(math.sin(math.radians(combined_direction)) * 100 + start_point[0]), int(-math.cos(math.radians(combined_direction)) * 100 + start_point[1]))
+                cv2.arrowedLine(frame, start_point, end_point, (255, 0, 0), 2)  # draws blue arrow for FINAL direction
 
             #nav.draw(frame)
         
