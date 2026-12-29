@@ -29,7 +29,7 @@ class LLMProcessor:
     def stop(self):
         self.llm.stop()
 
-    def preprocess(self, frame, obj_box_context): #Rescale equally
+    def preprocess(self, frame, obj_box_context, ocr_bbox_list=None): #Rescale equally
         # Perform any necessary preprocessing on the frame and context
         h, w = frame.shape[:2]
         scale = self.max_size / max(h, w) # Determine scaling factor
@@ -39,18 +39,26 @@ class LLMProcessor:
             #rescale the object bounding boxes
             for bbox in obj_box_context:
                 resized_bboxes.append(self.xyxy_rescale(bbox[0], bbox[1], bbox[2], bbox[3], scale))
-        return resized_frame, resized_bboxes
+        resized_ocr_bboxes = []
+        if ocr_bbox_list:
+            for bbox, text in ocr_bbox_list:
+                resized_ocr_bboxes.append([self.xyxy_rescale(bbox[0], bbox[1], bbox[2], bbox[3], scale), text])
+        return resized_frame, resized_bboxes, resized_ocr_bboxes
 
     def xyxy_rescale(self, x1, y1, x2, y2, scale):
         return [int(coord * scale) for coord in [x1, y1, x2, y2]]
     
-    def make_context(self, Goal, frame, obj_box_context = None,labels_context = None): #Returns the context string to be used later
+    def make_context(self, Goal, frame, obj_box_context = None,labels_context = None, ocr_bbox_list = None): #Returns the context string to be used later
         labeled_context = []
         for bbox, label in zip(obj_box_context, labels_context):
             labeled_context.append(self.convert_bbox_to_definition(frame, bbox, label))
-        self.last_context = f"Goal: {Goal}\nDetected object bounding boxes: {labeled_context}"
+        ocr_context = []
+        if ocr_bbox_list:
+            for bbox, text in ocr_bbox_list:
+                ocr_context.append(f"word: \"{text}\" at {bbox}")
+        self.last_context = f"Goal: {Goal}\nDetected object bounding boxes: {labeled_context}\nOCR results: {ocr_context}"
         self.last_frame = frame
-        context = self.last_context + " (choose [x1, y1, x2, y2] bbox inside list)"
+        context = self.last_context + " (choose [x1, y1, x2, y2] an object bbox inside list)"
         return context
     
     def evaluate(self, frame, context=""): #Determine if a frame should be processed, more complicated functionality should come later, for now it is just time based.

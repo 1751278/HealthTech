@@ -37,6 +37,7 @@ import json
 import zmq
 from zmq.decorators import socket
 import trajectory_helper as traj_helper
+from OCR_helper import OCRWorker
 from goal_nav import GoalNav, Speaker, VoiceGoal
 from llm_vision import LLMVisionAssistant
 from LLM_Yolo_integration import LLMProcessor
@@ -82,16 +83,17 @@ from ultralytics.utils.plotting import colorize_depth
 
 # --- LLM ---
 GOAL_PROMPT = (
-    "You are a visual navigation assistant. Given the current camera image "
+    "You are a visual navigation assistant. Given the current camera image, OCR text detections, "
     "and YOLO object detections, choose a useful visual target to guide "
     "short-distance movement.\n\n"
+    "Keep in mind that OCR text detections are informational and can be inaccurate. \n"
     "Return either a bbox in [x1, y1, x2, y2] format, MATCHING one "
     "of the PROVIDED bbox detections, or a turning angle if no suitable target "
     "is available (prefer bboxes over angles). You should only return a turn angle if there is nothing to track or it is a dead end. "
     "Choose targets that appear to lead toward open, navigable space or to the provided destination."
     "Targets can still be obstructed by minor obstacles "
     "because program can avoid using depth map. Prefer continuing toward a useful existing target when appropriate.\n\n"
-    "For a bbox, return its coordinates in the image's pixel space. "
+    "For a bbox, return its coordinates in the image's pixel space. Do not pick ocr bounding boxes, they are there to help read text in the scene, not as navigational targets. "
     "Moving straight involves moving in a straight line, naturally avoiding obstances (which is handled automatically), and searching for a object that is not currently visible, else, use bbox \n"
     "When giving the search object, please give a list of objects to search for in a string format. Stay general with these search terms, like door, sign, etc. \n"
     "For a turn, use degrees, with negative values meaning left and positive "
@@ -246,6 +248,10 @@ yolo = YOLO(YOLO_MODEL_PATH)
 yolo26 = YOLO(YOLOV26_MODEL_PATH)
 yoloe = YOLOE(YOLOE_MODEL_PATH, device=DEVICE)
 yolo_depth = YOLO(YOLO_DEPTH_PATH)
+
+# Initialize OCR worker for text recognition
+ocr_worker = OCRWorker(debug=True)
+
 #disable depthanything for now
 """
 depth_model = DepthAnythingV2(
@@ -529,6 +535,14 @@ def combine_steer(obstacle_dir, door_dir, door_confidence, center_blocked):
 
     combined = obstacle_weight * obstacle_dir + door_weight * door_dir
     return max(-90, min(90, combined))
+def run_ocr(frame):
+    ocr_results = ocr_worker.submit(frame)
+    ocr_bbox_list = []  # Initialize a list to store OCR bounding boxes
+    if ocr_results:
+        for i, (bbox, text, conf) in enumerate(ocr_results):
+            x1, x2, y1, y2 = ocr_worker.points_to_bbox(bbox)
+            ocr_bbox_list.append([[x1, y1, x2, y2],text])
+    return ocr_bbox_list
 # =============================================================================
 # MAIN LOOP
 # =============================================================================
@@ -613,7 +627,9 @@ def navigate(audio):
                 break
 
             # Resize the depth frame
+            
             frame = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT))
+            
             h, w  = frame.shape[:2]
             save_frame = frame.copy() #Copies it for the original frame
             md = dict(shape=frame.shape, dtype=str(frame.dtype))
@@ -689,6 +705,8 @@ def navigate(audio):
 
 
 
+
+
             #disable yolo26 for now
             """
             # -- Object Detection using yolo26 for desk and chair avoidance. --
@@ -729,6 +747,10 @@ def navigate(audio):
                 #org_bbox = org_track_object[0][2]
                 #dummy_response = {'action': 'target', 'bbox': llm_processor.xyxy_rescale(org_bbox[0],org_bbox[1],org_bbox[2],org_bbox[3], 512/640), 'reasoning': ''}
                 dummy_response = {'action': 'straight', 'search': [], 'reasoning':''}
+
+
+
+
                 llm_response = llm_processor.get_result() #Gets the latest LLM result, not necessarily new from the last frame. Format is described in the prompt
                 if llm_response is not None:
                     if llm_response != old_llm_response: #Check if it is the same response as before
@@ -741,8 +763,13 @@ def navigate(audio):
                 #LLM Handler
                 #Should only be able to handle objects
                 if not llm.is_busy() and start_llm:
-                    resized_frame, obj_box_context = llm_processor.preprocess(save_frame, obj_box_context_door) #Rescale the frame for the LLM
-                    llm_context = llm_processor.make_context(args.goal, resized_frame, obj_box_context,labels_door) #Formats the context for the LLM so that the LLM can add it to the end of the prompt
+
+                    # --- OCR Text Recognition ---
+                    ocr_bbox_list = run_ocr(save_frame)
+                    print("OCR BBOX LIST: ", ocr_bbox_list)
+
+                    resized_frame, obj_box_context, ocr_bbox_list = llm_processor.preprocess(save_frame, obj_box_context_door,ocr_bbox_list = ocr_bbox_list) #Rescale the frame for the LLM
+                    llm_context = llm_processor.make_context(args.goal, resized_frame, obj_box_context,labels_door, ocr_bbox_list=ocr_bbox_list) #Formats the context for the LLM so that the LLM can add it to the end of the prompt
                     accepted = llm_processor.process_frame(resized_frame, context=llm_context) #Send the frame to the LLM, if the LLM can query, it will
                 if llm.is_busy():# wait for the LLM to finish processing to get result
                     audio.set_volume(0.0)
