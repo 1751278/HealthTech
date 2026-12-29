@@ -95,7 +95,7 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, depth_direction
 
     if best_angle is None:
         return None
-    if prev_angle is not None and abs(best_angle - prev_angle) > 20:
+    if prev_angle is not None and abs(best_angle - prev_angle) > 130:
         possible_angles = [data[1] for data in maxima_values_2]
         return min(possible_angles, key=lambda x: abs(x - prev_angle))
     if abs(depth_direction - best_angle) < 130:
