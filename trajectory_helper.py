@@ -10,10 +10,10 @@ import math
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 
-def find_best_traj_angle(trajectory, current_angle, prev_angle = None, angular_step=5, lookahead=100, distance_step = 10, smoothing = 0.01, bias = 10): #Pass in the list of (x, z) coordinates representing the trajectory. Lookahead is the max distance to consider
+def find_best_traj_angle(trajectory, current_angle, prev_angle = None, angular_step=5, lookahead=50, distance_step = 10, smoothing = 0.001, bias = 0.001): #Pass in the list of (x, z) coordinates representing the trajectory. Lookahead is the max distance to consider
     x, z = trajectory[-1]
     trajectory = trajectory[-1000:]  # Only consider the last 1000 points for efficiency
-    current_angle = int(current_angle - 90)# Adjust for coordinate system difference
+    current_angle = int(current_angle + 90)# Adjust for coordinate system difference
 
     best_angle = None
     best_score = -float("inf")
@@ -27,26 +27,26 @@ def find_best_traj_angle(trajectory, current_angle, prev_angle = None, angular_s
             score += bias if angle == prev_angle else 0 #Add a bias to the score if the current angle matches the previous angle
 
         # Evaluate multiple distances ahead
-        for distance in range(0, lookahead, distance_step):
+        for distance in range(lookahead-distance_step, lookahead, distance_step):
             px = x + math.cos(rad) * distance
             pz = z + math.sin(rad) * distance
 
-            # Distance to nearest recorded point
-            nearest = min(
+            # Distance to furthest recorded point
+            sum_points = sum(
                 math.hypot(px - vx, pz - vz)
-                for vx, vz in trajectory[::3] #compare with only every 3 points
+                for vx, vz in trajectory[::2] #compare with only every 2 points
             )
 
-            score += nearest
+            score += sum_points
 
         if score > best_score * (1+smoothing): #Smoothing means the new score must be (smoothing*100)% more than the previous best score
             best_score = score
             best_angle = angle
             #print("BEST_SCORE: ", best_score)
 
-    return best_angle
+    return best_angle+180#convert for display and use
 
-def find_best_navigation_direction(frame, floor_seg, traj_angle, depth_direction, prev_angle = None, angular_step=5, min_ray_length=150, clearance_width=30):
+def find_best_navigation_direction(frame, floor_seg, traj_angle, depth_direction, prev_angle = None, angular_step=5, min_ray_length=180, clearance_width=110):
     h, w = frame.shape[:2]
     polygon = Polygon(floor_seg)
     start_point = (w//2, h-10)  # (x, y) in cv2 coordinate system
@@ -70,8 +70,8 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, depth_direction
     for distance, angle_deg in filtered:
         left_start = (start_point[0] - (clearance_width//2), start_point[1])
         right_start = (start_point[0] + (clearance_width//2), start_point[1])
-        if (find_distance_edge(left_start, max_ray_length, angle_deg-10, polygon)[0] > distance*0.6 and
-            find_distance_edge(right_start, max_ray_length, angle_deg+10, polygon)[0] > distance*0.6):
+        if (find_distance_edge(left_start, max_ray_length, angle_deg+23, polygon)[0] > distance*0.6 and
+            find_distance_edge(right_start, max_ray_length, angle_deg-23, polygon)[0] > distance*0.6):
             enough_clearance.append((distance, angle_deg))
 
     #print(f"enough_clearance:{enough_clearance}")

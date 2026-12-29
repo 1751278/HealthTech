@@ -24,7 +24,7 @@ import matplotlib.pyplot as plt
 import torch
 import re
 from monocular_vo import FrameReader as fr #Change this with any vo class provided it has the same methods (Ex: IMU)
-from monocular_vo import MonocularVO as voclass #Change this with any vo class provided it has the same methods (Ex: IMU)
+from imu_vo import MonocularVO as voclass #Change this with any vo class provided it has the same methods (Ex: IMU)
 from accelerated_features.modules.xfeat import XFeat
 from scipy.spatial.transform import Rotation as Rot
 

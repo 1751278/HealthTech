@@ -780,12 +780,18 @@ def navigate(audio):
             yield combined_direction
 
             ##################### Draw Arrows
-            start_point = (w//2, h//2)
+            start_point = (w//2, h)
             if combined_direction is None:
                 end_point = (int(math.sin(math.radians(0.0)) * 200 + start_point[0]), int(-math.cos(math.radians(0.0)) * 200 + start_point[1]))
                 cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
-                end_point = (int(math.sin(math.radians(0.0)) * 100 + start_point[0]), int(-math.cos(math.radians(0.0)) * 100 + start_point[1]))
-                cv2.arrowedLine(frame, start_point, end_point, (255, 0, 0), 2)  # draws blue arrow for FINAL direction
+
+                start_point_L = (w//2-140, h)
+                end_point = (int(math.sin(math.radians(0.0+23)) * 400 + start_point_L[0]), int(-math.cos(math.radians(0.0+23)) * 400 + start_point_L[1]))
+                cv2.arrowedLine(frame, start_point_L, end_point, (0, 255, 0), 2)
+
+                start_point_R = (w//2+140, h)
+                end_point = (int(math.sin(math.radians(0.0-23)) * 400 + start_point_R[0]), int(-math.cos(math.radians(0.0-23)) * 400 + start_point_R[1]))
+                cv2.arrowedLine(frame, start_point_R, end_point, (0, 255, 0), 2)
             else:
                 end_point = (int(math.sin(math.radians(smooth_direction)) * 200 + start_point[0]), int(-math.cos(math.radians(smooth_direction)) * 200 + start_point[1]))
                 cv2.arrowedLine(frame, start_point, end_point, (0, 255, 0), 2)  # draw green arrow for avoidance direction
