@@ -19,6 +19,8 @@ import subprocess
 import argparse
 import sys
 import collections
+import keyboard
+import threading
 import time
 import cv2
 import torch
@@ -43,6 +45,7 @@ from llm_vision import LLMVisionAssistant
 from LLM_Yolo_integration import LLMProcessor
 from action import Action
 from audio import SpatialPanner, load_mono_audio
+from voice_commands import VoiceCommands
 import traceback
 
 ip_address = "127.0.0.1"
@@ -607,9 +610,22 @@ def navigate(audio):
     vo_loop_closure_detected = False
     combined_direction = None
 
-    start_llm = False 
+    start_llm = False
+    goal_refresh_pending = False
     just_started = False #If start_llm has just been triggered, for one frame only
     track_objects = []
+    voice_goal_updated = threading.Event()
+
+    def set_voice_destination(destination):
+        # The LLM already reads args.goal, so store the transcript there.
+        args.goal = destination
+        # Let the camera loop handle the new goal on its next frame.
+        voice_goal_updated.set()
+        print(f"[voice] destination set to {destination!r}")
+
+    # This class only records/transcribes; this callback connects it to navigation.
+    voice = VoiceCommands(set_voice_destination)
+
     time.sleep(5) # give time for vo to start up and send the first trajectory
     #yoloe.set_classes(["door", "doorway", "open floor"])
 
@@ -617,6 +633,12 @@ def navigate(audio):
     try:
         while True:
             ret, frame = cap.read()
+            if voice_goal_updated.is_set():
+                voice_goal_updated.clear()
+                # Drop the old action and ask for guidance using the spoken goal.
+                act.reset()
+                start_llm = True
+                goal_refresh_pending = True
             obj_box_context = None #Establish this for use in the yolo section
 
 
@@ -757,8 +779,12 @@ def navigate(audio):
                 if llm_response is not None:
                     if llm_response != old_llm_response: #Check if it is the same response as before
                         old_llm_response = llm_response
-                        start_llm = False
-                        act.update_action(llm_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=(org_track_object, track_objects)) #Updates the action state based on the LLM response
+                        if not goal_refresh_pending:
+                            start_llm = False
+                            act.update_action(llm_response, heading_degrees, frame.copy(), llm_processor.max_size, llm_processor.xyxy_rescale, yoloe, track_objects=(org_track_object, track_objects)) #Updates the action state based on the LLM response
+                        else:
+                            # This answer was requested for the goal from before the voice update.
+                            print("Ignoring an LLM response for the previous destination.")
                     else:
                         print("LLM response is the same as the previous one.")
                     
@@ -771,8 +797,11 @@ def navigate(audio):
                     print("OCR BBOX LIST: ", ocr_bbox_list)
 
                     resized_frame, obj_box_context, ocr_bbox_list = llm_processor.preprocess(save_frame, obj_box_context_door,ocr_bbox_list = ocr_bbox_list) #Rescale the frame for the LLM
+                    # make_context adds the spoken destination to the prompt sent with this frame.
                     llm_context = llm_processor.make_context(args.goal, resized_frame, obj_box_context,labels_door, ocr_bbox_list=ocr_bbox_list) #Formats the context for the LLM so that the LLM can add it to the end of the prompt
                     accepted = llm_processor.process_frame(resized_frame, context=llm_context) #Send the frame to the LLM, if the LLM can query, it will
+                    if accepted:
+                        goal_refresh_pending = False
                 if llm.is_busy():# wait for the LLM to finish processing to get result
                     audio.set_volume(0.0)
                 
@@ -831,6 +860,15 @@ def navigate(audio):
         
             # display camera frame and depth side by side
             out = np.hstack([frame, depth_color,save_frame]) if depth_color is not None else frame
+            cv2.putText(
+                out,
+                voice.status[:100],
+                (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (255, 255, 255),
+                2,
+            )
             cv2.imshow('navigator', out)
             if traj_canvas is not None:
                 cv2.imshow('trajectory', traj_canvas)
@@ -839,10 +877,10 @@ def navigate(audio):
 
             # Exit on 'q' key press
             key = cv2.waitKey(1) & 0xFF
+            # Detect G being held/released; VoiceCommands handles the mic and transcription.
+            voice.update_key_state(keyboard.is_pressed("g"))
             if key == ord('q'):
                 break
-            elif key == ord('g'):
-                voice.listen_async()     # push-to-talk; saying "stop" cancels the goal
             elif key == ord('s'):
                 start_llm = True
                 just_started = True
@@ -855,6 +893,7 @@ def navigate(audio):
 
     finally:
         # Cleanup
+        voice.stop()
         llm.stop()
         speaker.stop()
         cap.release()

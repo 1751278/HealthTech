@@ -32,6 +32,7 @@ HEALTHTECH/
 ├── runs/                    # YOLO training run outputs
 │
 ├── navigation.py            # Main navigation module (depth + door detection + steering)
+├── voice_commands.py        # Push-to-talk destination capture and speech recognition
 ├── vo_mapper.py             # Visual odometry 2D mapper
 ├── liveOCR.py               # Live OCR from camera feed
 ├── OCR.py                   # Static image OCR
@@ -53,6 +54,11 @@ Run it with:
 python navigation.py --source 1
 ```
 Optional flags: `--yolo-interval N`, `--depth-interval N`
+
+While navigation is running, hold **G** and say a destination; release **G** to
+transcribe it and send it as the next LLM goal. Capture is limited to 10 seconds.
+The key is polled globally while navigation is running. Speech recognition
+currently uses Google's online service and requires an internet connection.
 
 ### `vo_mapper.py`
 Builds a live 2D top-down map using optical flow (Lucas-Kanade) for position tracking and Depth Anything V2 for placing detected objects on the map. Saves the final map as `map_output.png` when you press `q`.
