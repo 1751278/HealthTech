@@ -10,7 +10,7 @@ import math
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 
-def find_best_traj_angle(trajectory, current_angle, prev_angle = None, angular_step=5, lookahead=50, distance_step = 10, smoothing = 0.001, bias = 0.001): #Pass in the list of (x, z) coordinates representing the trajectory. Lookahead is the max distance to consider
+def find_best_traj_angle(trajectory, current_angle, prev_angle = None, angular_step=10, lookahead=50, distance_step = 10, smoothing = 0.001, bias = 0.001): #Pass in the list of (x, z) coordinates representing the trajectory. Lookahead is the max distance to consider
     x, z = trajectory[-1]
     trajectory = trajectory[-1000:]  # Only consider the last 1000 points for efficiency
     current_angle = int(current_angle + 90)# Adjust for coordinate system difference
@@ -19,7 +19,7 @@ def find_best_traj_angle(trajectory, current_angle, prev_angle = None, angular_s
     best_score = -float("inf")
 
     # Test every 10 degrees
-    for angle in range(current_angle - 80, current_angle + 80, angular_step):
+    for angle in range(0, 360, angular_step):
         rad = math.radians(angle)
 
         score = 0
@@ -44,9 +44,9 @@ def find_best_traj_angle(trajectory, current_angle, prev_angle = None, angular_s
             best_angle = angle
             #print("BEST_SCORE: ", best_score)
 
-    return best_angle+180#convert for display and use
+    return -best_angle#convert for display and use
 
-def find_best_navigation_direction(frame, floor_seg, traj_angle, depth_direction, prev_angle = None, angular_step=5, min_ray_length=180, clearance_width=110):
+def find_best_navigation_direction(frame, floor_seg, traj_angle, depth_direction, prev_angle = None, angular_step=5, min_ray_length=180, clearance_width=130):
     h, w = frame.shape[:2]
     polygon = Polygon(floor_seg)
     start_point = (w//2, h-10)  # (x, y) in cv2 coordinate system
@@ -95,7 +95,7 @@ def find_best_navigation_direction(frame, floor_seg, traj_angle, depth_direction
 
     if best_angle is None:
         return None
-    if prev_angle is not None and abs(best_angle - prev_angle) > 130:
+    if prev_angle is not None and abs(best_angle - prev_angle) > 20:
         possible_angles = [data[1] for data in maxima_values_2]
         return min(possible_angles, key=lambda x: abs(x - prev_angle))
     if abs(depth_direction - best_angle) < 130:

@@ -68,7 +68,7 @@ class Action:
         self.scale_back = max(h, w)/self.max_size
         if self.action_type == "target":
             self.yoloE = yoloE
-            self.yoloE.set_classes(["door", "doorway", "open floor"])
+            self.yoloE.set_classes(["door", "doorway", "door frame", "open door", "open doorway", "portal", "open floor"])
             results = self.get_yolo_results(self.yoloE.track(frame, verbose=False), (frame.shape[0], frame.shape[1]))
             current_boxes = [(result['class_id'], result['track_id'], result['bbox']) for result in results]
 
@@ -117,7 +117,7 @@ class Action:
                 return (bbox, class_id, track_id) #If they match, return the ids needed for tracking
         return None
     
-    def track(self, frame, depth_direction, confidence_thresh=0.6, steer_sensitivity=0.8):
+    def track(self, frame, depth_direction, confidence_thresh=0.2, steer_sensitivity=0.8):
         self.modified_frame = frame.copy()
         #track object and go to object based on bounding box
         results = self.get_yolo_results(self.yoloE.track(frame, verbose=False), (frame.shape[0], frame.shape[1]))
@@ -157,11 +157,12 @@ class Action:
             direction_error = (bbox_center[0] - frame_center[0]) * steer_sensitivity
             #when there is still distance between the object and you go foward and towards object
             if self.floor_seg is not None:
-                self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, direction_error, depth_direction, prev_angle = self.seg_angle, min_ray_length=150, clearance_width=100)
+                self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, direction_error, depth_direction, prev_angle = self.seg_angle, min_ray_length=100)
+                print(self.seg_angle)
                 if self.seg_angle:# make sure the seg angle and direction error match
                     self.stop = False
                     self.start_time = None
-                    return direction_error
+                    return self.seg_angle
             #when no floor is detected just turn towards the object
             if self.detected[1] > 10 and (self.seg_angle is None or self.floor_seg is None) and not self.stop:
                 self.speak_non_blocking("SoundAssets/stop_and_turn.mp3")
@@ -180,7 +181,7 @@ class Action:
         print("No object detected")
         return None # Return a default value when no object is detected
         
-    def search(self, frame, trajectory, depth_direction, confidence_thresh=0.6, detect_num_frame_thresh=10):
+    def search(self, frame, trajectory, depth_direction, confidence_thresh=0.6, detect_num_frame_thresh=10, turn_sensitivity=0.8):
         self.modified_frame = frame.copy()
         h, w = frame.shape[:2]
         results = self.yoloE.track(frame, verbose=False)
@@ -228,6 +229,11 @@ class Action:
             frame_center = (w//2, h//2)
             diff = box_center[0] - frame_center[0]
 
+            if self.floor_seg is not None:
+                self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, diff*turn_sensitivity, depth_direction, prev_angle = self.seg_angle, min_ray_length=100)
+                if self.seg_angle is not None:
+                    return self.seg_angle
+
             if abs(diff)<20:
                 if self.start_time is None:
                     self.start_time = time.time()  # Start the timer
@@ -235,7 +241,7 @@ class Action:
                     self.reset()
                     self.start_time = None  # Reset the timer for future actions
 
-            return max(-90, min(90, diff))
+            return abs(diff)/diff * 90
 
         #If no floor then turn to look around
         if self.floor_seg is None:
@@ -252,7 +258,8 @@ class Action:
             
         else: #find best direction to go in 
             self.traj_angle = traj_helper.find_best_traj_angle(trajectory, self.heading_degrees, prev_angle = self.traj_angle)
-            self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, self.traj_angle-(self.heading_degrees-90), depth_direction, prev_angle = self.seg_angle)
+            self.seg_angle = traj_helper.find_best_navigation_direction(frame, self.floor_seg, (-self.traj_angle+(self.heading_degrees-90))%360, depth_direction, prev_angle = self.seg_angle)
+            #print(self.traj_angle-(self.heading_degrees-90))
             if self.seg_angle is not None:
                 if self.search_turning[0]==True:
                     pass
