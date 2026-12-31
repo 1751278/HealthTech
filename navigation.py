@@ -266,7 +266,7 @@ depth_model.load_state_dict(torch.load(DEPTH_MODEL_PATH, map_location='cpu'))
 depth_model = depth_model.to(DEVICE).eval()
 """
 # TFLITE
-interpreter = tf.lite.Interpreter(model_path=TFLITE_PATH, num_threads=6)#match num cores with threads
+interpreter = tf.lite.Interpreter(model_path=TFLITE_PATH, num_threads=7)#match num cores with threads
 interpreter.allocate_tensors()
 # Get input and output tensor details
 input_details = interpreter.get_input_details()
@@ -655,9 +655,7 @@ def navigate(audio):
             h, w  = frame.shape[:2]
             save_frame = frame.copy() #Copies it for the original frame
             md = dict(shape=frame.shape, dtype=str(frame.dtype))
-
-            send_frame = frame[0:h,  60:60 + 360]#convert for sending to vo since it processes 360*640
-            encoded, buffer = cv2.imencode('.jpg', send_frame, [cv2.IMWRITE_JPEG_QUALITY, 100])
+            encoded, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 100])
 
             if encoded:
                 socks = dict(poller_send.poll(BUFFER_TIME))
@@ -769,8 +767,8 @@ def navigate(audio):
 
                 #LLM Reciever
                 #org_bbox = org_track_object[0][2]
-                #dummy_response = {'action': 'target', 'bbox': llm_processor.xyxy_rescale(org_bbox[0],org_bbox[1],org_bbox[2],org_bbox[3], 512/FRAME_HEIGHT), 'reasoning': ''}
-                #dummy_response = {'action': 'straight', 'search': [], 'reasoning':''}
+                #dummy_response = {'action': 'target', 'bbox': llm_processor.xyxy_rescale(org_bbox[0],org_bbox[1],org_bbox[2],org_bbox[3], 512/FRAME_HEGIHT), 'reasoning': ''}
+                dummy_response = {'action': 'straight', 'search': [], 'reasoning':''}
 
 
 
