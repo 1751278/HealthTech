@@ -767,7 +767,7 @@ def navigate(audio):
 
                 #LLM Reciever
                 #org_bbox = org_track_object[0][2]
-                #dummy_response = {'action': 'target', 'bbox': llm_processor.xyxy_rescale(org_bbox[0],org_bbox[1],org_bbox[2],org_bbox[3], 512/FRAME_HEGIHT), 'reasoning': ''}
+                #dummy_response = {'action': 'target', 'bbox': llm_processor.xyxy_rescale(org_bbox[0],org_bbox[1],org_bbox[2],org_bbox[3], 512/FRAME_HEIGHT), 'reasoning': ''}
                 dummy_response = {'action': 'straight', 'search': [], 'reasoning':''}
 
 
@@ -783,9 +783,6 @@ def navigate(audio):
                         else:
                             # This answer was requested for the goal from before the voice update.
                             print("Ignoring an LLM response for the previous destination.")
-                    else:
-                        print("LLM response is the same as the previous one.")
-                    
                 #LLM Handler
                 #Should only be able to handle objects
                 if not llm.is_busy() and start_llm:
